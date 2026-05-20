@@ -44,6 +44,12 @@ sha256sum -c dist/sha256sums.txt
 ./bin/node-metrics-exporter --config configs/exporter.yaml
 ```
 
+Run one collection cycle, print all metrics to stdout, and exit:
+
+```bash
+./bin/node-metrics-exporter --config configs/exporter.yaml --print-metrics
+```
+
 Metrics endpoint:
 
 ```text

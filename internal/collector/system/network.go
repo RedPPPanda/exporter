@@ -30,12 +30,23 @@ func NewNetwork(cfg config.NetworkConfig) *NetworkCollector {
 
 func (c *NetworkCollector) Name() string { return "network" }
 
-func (c *NetworkCollector) Collect(_ context.Context) ([]metrics.Metric, error) {
+func (c *NetworkCollector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	devs, err := readNetDev()
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now()
+	if c.prevAt.IsZero() {
+		c.prev, c.prevAt = devs, now
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+			if next, err := readNetDev(); err == nil {
+				devs = next
+				now = time.Now()
+			}
+		}
+	}
 	res := collector.CompileRegexps(c.exclude)
 	var out []metrics.Metric
 	elapsed := now.Sub(c.prevAt).Seconds()

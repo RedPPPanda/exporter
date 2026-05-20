@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
@@ -26,11 +27,21 @@ func New(_ config.SystemConfig) *Collector {
 
 func (c *Collector) Name() string { return "system" }
 
-func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
+func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	var out []metrics.Metric
 
 	cur, err := readCPU()
 	if err == nil {
+		if !c.haveCPU {
+			select {
+			case <-ctx.Done():
+			case <-time.After(100 * time.Millisecond):
+				c.prevCPU, c.haveCPU = cur, true
+				if next, err := readCPU(); err == nil {
+					cur = next
+				}
+			}
+		}
 		total := cur.total()
 		idle := cur.idle + cur.iowait
 		if c.haveCPU {

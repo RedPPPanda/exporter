@@ -25,6 +25,7 @@ import (
 
 func main() {
 	configPath := flag.String("config", "configs/exporter.yaml", "Path to exporter config file")
+	printMetrics := flag.Bool("print-metrics", false, "Collect once, print Prometheus metrics to stdout, and exit")
 	flag.Parse()
 
 	cfg, err := config.Load(*configPath)
@@ -35,6 +36,12 @@ func main() {
 	store := metrics.NewStore(cfg.Metrics.Prefix)
 	runner := collector.NewRunner(store)
 	registerCollectors(runner, cfg)
+
+	if *printMetrics {
+		runner.CollectOnce(context.Background())
+		fmt.Print(store.Render())
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
