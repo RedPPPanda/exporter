@@ -1,0 +1,550 @@
+package configui
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	"node-metrics-exporter/internal/config"
+)
+
+type UI struct {
+	path   string
+	cfg    config.Config
+	reader *bufio.Reader
+	dirty  bool
+}
+
+func Run(path string, cfg config.Config) error {
+	ui := &UI{path: path, cfg: cfg, reader: bufio.NewReader(os.Stdin)}
+	return ui.mainMenu()
+}
+
+func EditWithEditor(path string) error {
+	if _, err := os.Stat(path); os.IsNotExist(err) {
+		if err := config.WriteDefault(path, false); err != nil {
+			return err
+		}
+	}
+	editor := os.Getenv("EDITOR")
+	if editor == "" {
+		editor = "vi"
+	}
+	cmd := exec.Command(editor, path)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		return err
+	}
+	_, err := config.Load(path)
+	return err
+}
+
+func (ui *UI) mainMenu() error {
+	for {
+		ui.clear()
+		fmt.Println("Node Metrics Exporter 配置")
+		fmt.Println()
+		fmt.Printf("配置文件: %s\n", ui.path)
+		fmt.Printf("修改状态: %s\n", yesNo(ui.dirty))
+		fmt.Println()
+		fmt.Println("1. server")
+		fmt.Println("2. metrics")
+		fmt.Println("3. collectors.system")
+		fmt.Println("4. collectors.network")
+		fmt.Println("5. collectors.filesystem")
+		fmt.Println("6. collectors.checks")
+		fmt.Println("7. collectors.nvidia")
+		fmt.Println("8. collectors.ipmi")
+		fmt.Println("9. collectors.slurm")
+		fmt.Println("10. collectors.users")
+		fmt.Println("11. collectors.gpfs")
+		fmt.Println()
+		fmt.Println("p. 打印当前配置")
+		fmt.Println("s. 保存")
+		fmt.Println("q. 退出")
+		choice := ui.prompt("选择")
+		switch choice {
+		case "1":
+			ui.editServer()
+		case "2":
+			ui.editMetrics()
+		case "3":
+			ui.editCollector("collectors.system", &ui.cfg.Collectors.System.CollectorConfig)
+		case "4":
+			ui.editNetwork()
+		case "5":
+			ui.editFilesystem()
+		case "6":
+			ui.editChecks()
+		case "7":
+			ui.editNVIDIA()
+		case "8":
+			ui.editIPMI()
+		case "9":
+			ui.editSlurm()
+		case "10":
+			ui.editUsers()
+		case "11":
+			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
+		case "p":
+			ui.printConfig()
+		case "s":
+			if err := ui.save(); err != nil {
+				ui.message("保存失败: " + err.Error())
+			} else {
+				ui.message("保存成功")
+			}
+		case "q":
+			if ui.dirty && !ui.confirm("有未保存修改，确认退出") {
+				continue
+			}
+			return nil
+		default:
+			ui.message("无效选择")
+		}
+	}
+}
+
+func (ui *UI) editServer() {
+	for {
+		ui.clear()
+		fmt.Println("server")
+		fmt.Println("1. listen:", ui.cfg.Server.Listen)
+		fmt.Println("2. metrics_path:", ui.cfg.Server.MetricsPath)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.cfg.Server.Listen = ui.promptDefault("listen", ui.cfg.Server.Listen)
+			ui.dirty = true
+		case "2":
+			ui.cfg.Server.MetricsPath = ui.promptDefault("metrics_path", ui.cfg.Server.MetricsPath)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editMetrics() {
+	ui.clear()
+	fmt.Println("metrics")
+	fmt.Println("当前 prefix:", ui.cfg.Metrics.Prefix)
+	ui.cfg.Metrics.Prefix = ui.promptDefault("prefix", ui.cfg.Metrics.Prefix)
+	ui.dirty = true
+}
+
+func (ui *UI) editCollector(title string, cc *config.CollectorConfig) {
+	for {
+		ui.clear()
+		fmt.Println(title)
+		fmt.Println("1. enabled:", cc.Enabled)
+		fmt.Println("2. interval:", cc.Interval.Duration)
+		fmt.Println("3. timeout:", cc.Timeout.Duration)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			cc.Enabled = ui.promptBool("enabled", cc.Enabled)
+			ui.dirty = true
+		case "2":
+			cc.Interval.Duration = ui.promptDuration("interval", cc.Interval.Duration)
+			ui.dirty = true
+		case "3":
+			cc.Timeout.Duration = ui.promptDuration("timeout", cc.Timeout.Duration)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editNetwork() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.network")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. exclude_interfaces:", strings.Join(ui.cfg.Collectors.Network.ExcludeInterfaces, ", "))
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.network", &ui.cfg.Collectors.Network.CollectorConfig)
+		case "2":
+			ui.editStringList("exclude_interfaces", &ui.cfg.Collectors.Network.ExcludeInterfaces)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editFilesystem() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.filesystem")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. exclude_fstypes")
+		fmt.Println("3. exclude_mountpoints")
+		fmt.Println("4. expected_mountpoints")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.filesystem", &ui.cfg.Collectors.Filesystem.CollectorConfig)
+		case "2":
+			ui.editStringList("exclude_fstypes", &ui.cfg.Collectors.Filesystem.ExcludeFSTypes)
+		case "3":
+			ui.editStringList("exclude_mountpoints", &ui.cfg.Collectors.Filesystem.ExcludeMountpoints)
+		case "4":
+			ui.editStringList("expected_mountpoints", &ui.cfg.Collectors.Filesystem.ExpectedMountpoints)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editChecks() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.checks")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. files")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.checks", &ui.cfg.Collectors.Checks.CollectorConfig)
+		case "2":
+			ui.editFiles()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editNVIDIA() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.nvidia")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. command:", ui.cfg.Collectors.NVIDIA.Command)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.nvidia", &ui.cfg.Collectors.NVIDIA.CollectorConfig)
+		case "2":
+			ui.cfg.Collectors.NVIDIA.Command = ui.promptDefault("command", ui.cfg.Collectors.NVIDIA.Command)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editIPMI() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.ipmi")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. command:", ui.cfg.Collectors.IPMI.Command)
+		fmt.Println("3. mode:", ui.cfg.Collectors.IPMI.Mode)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.ipmi", &ui.cfg.Collectors.IPMI.CollectorConfig)
+		case "2":
+			ui.cfg.Collectors.IPMI.Command = ui.promptDefault("command", ui.cfg.Collectors.IPMI.Command)
+			ui.dirty = true
+		case "3":
+			ui.cfg.Collectors.IPMI.Mode = ui.promptDefault("mode", ui.cfg.Collectors.IPMI.Mode)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurm() {
+	for {
+		ui.clear()
+		s := &ui.cfg.Collectors.Slurm
+		fmt.Println("collectors.slurm")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. scontrol:", s.Scontrol)
+		fmt.Println("3. squeue:", s.Squeue)
+		fmt.Println("4. node_name:", s.NodeName)
+		fmt.Println("5. collect_processes:", s.CollectProcesses)
+		fmt.Println("6. include_user_label:", s.IncludeUserLabel)
+		fmt.Println("7. user_resolve")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.slurm", &s.CollectorConfig)
+		case "2":
+			s.Scontrol = ui.promptDefault("scontrol", s.Scontrol)
+			ui.dirty = true
+		case "3":
+			s.Squeue = ui.promptDefault("squeue", s.Squeue)
+			ui.dirty = true
+		case "4":
+			s.NodeName = ui.promptDefault("node_name", s.NodeName)
+			ui.dirty = true
+		case "5":
+			s.CollectProcesses = ui.promptBool("collect_processes", s.CollectProcesses)
+			ui.dirty = true
+		case "6":
+			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
+			ui.dirty = true
+		case "7":
+			ui.editSlurmUserResolve()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmUserResolve() {
+	for {
+		ui.clear()
+		r := &ui.cfg.Collectors.Slurm.UserResolve
+		fmt.Println("collectors.slurm.user_resolve")
+		fmt.Println("1. enabled:", r.Enabled)
+		fmt.Println("2. refresh_interval:", r.RefreshInterval.Duration)
+		fmt.Println("3. job_user_cache_ttl:", r.JobUserCacheTTL.Duration)
+		fmt.Println("4. uid_cache_ttl:", r.UIDCacheTTL.Duration)
+		fmt.Println("5. uid_negative_cache_ttl:", r.UIDNegativeCacheTTL.Duration)
+		fmt.Println("6. uid_lookup_command:", r.UIDLookupCommand)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			r.Enabled = ui.promptBool("enabled", r.Enabled)
+			ui.dirty = true
+		case "2":
+			r.RefreshInterval.Duration = ui.promptDuration("refresh_interval", r.RefreshInterval.Duration)
+			ui.dirty = true
+		case "3":
+			r.JobUserCacheTTL.Duration = ui.promptDuration("job_user_cache_ttl", r.JobUserCacheTTL.Duration)
+			ui.dirty = true
+		case "4":
+			r.UIDCacheTTL.Duration = ui.promptDuration("uid_cache_ttl", r.UIDCacheTTL.Duration)
+			ui.dirty = true
+		case "5":
+			r.UIDNegativeCacheTTL.Duration = ui.promptDuration("uid_negative_cache_ttl", r.UIDNegativeCacheTTL.Duration)
+			ui.dirty = true
+		case "6":
+			r.UIDLookupCommand = ui.promptDefault("uid_lookup_command", r.UIDLookupCommand)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editUsers() {
+	for {
+		ui.clear()
+		u := &ui.cfg.Collectors.Users
+		fmt.Println("collectors.users")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. collect_login_sessions:", u.CollectLoginSessions)
+		fmt.Println("3. collect_zombie_processes:", u.CollectZombieProcesses)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.users", &u.CollectorConfig)
+		case "2":
+			u.CollectLoginSessions = ui.promptBool("collect_login_sessions", u.CollectLoginSessions)
+			ui.dirty = true
+		case "3":
+			u.CollectZombieProcesses = ui.promptBool("collect_zombie_processes", u.CollectZombieProcesses)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editStringList(name string, values *[]string) {
+	for {
+		ui.clear()
+		fmt.Println(name)
+		for i, value := range *values {
+			fmt.Printf("%d. %s\n", i+1, value)
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			value := ui.prompt("新值")
+			if value != "" {
+				*values = append(*values, value)
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(*values))
+			if idx >= 0 {
+				(*values)[idx] = ui.promptDefault("新值", (*values)[idx])
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(*values))
+			if idx >= 0 && ui.confirm("确认删除") {
+				*values = append((*values)[:idx], (*values)[idx+1:]...)
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editFiles() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.checks.files")
+		for i, file := range ui.cfg.Collectors.Checks.Files {
+			fmt.Printf("%d. path=%s sha256=%v\n", i+1, file.Path, file.SHA256)
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			path := ui.prompt("path")
+			if path != "" {
+				sha := ui.promptBool("sha256", false)
+				ui.cfg.Collectors.Checks.Files = append(ui.cfg.Collectors.Checks.Files, config.FileCheckConfig{Path: path, SHA256: sha})
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.Checks.Files))
+			if idx >= 0 {
+				file := &ui.cfg.Collectors.Checks.Files[idx]
+				file.Path = ui.promptDefault("path", file.Path)
+				file.SHA256 = ui.promptBool("sha256", file.SHA256)
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.Checks.Files))
+			if idx >= 0 && ui.confirm("确认删除") {
+				files := ui.cfg.Collectors.Checks.Files
+				ui.cfg.Collectors.Checks.Files = append(files[:idx], files[idx+1:]...)
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) printConfig() {
+	data, err := config.ToYAML(ui.cfg)
+	if err != nil {
+		ui.message("打印失败: " + err.Error())
+		return
+	}
+	ui.clear()
+	fmt.Print(string(data))
+	ui.pause()
+}
+
+func (ui *UI) save() error {
+	backup, err := config.SaveWithBackup(ui.path, ui.cfg)
+	if err != nil {
+		return err
+	}
+	ui.dirty = false
+	if backup != "" {
+		fmt.Println("备份文件:", backup)
+	}
+	return nil
+}
+
+func (ui *UI) prompt(label string) string {
+	fmt.Printf("%s: ", label)
+	text, _ := ui.reader.ReadString('\n')
+	return strings.TrimSpace(text)
+}
+
+func (ui *UI) promptDefault(label, current string) string {
+	fmt.Printf("%s [%s]: ", label, current)
+	text, _ := ui.reader.ReadString('\n')
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return current
+	}
+	return text
+}
+
+func (ui *UI) promptBool(label string, current bool) bool {
+	for {
+		def := "n"
+		if current {
+			def = "y"
+		}
+		v := strings.ToLower(ui.promptDefault(label+" (y/n)", def))
+		switch v {
+		case "y", "yes", "true", "1":
+			return true
+		case "n", "no", "false", "0":
+			return false
+		}
+		fmt.Println("请输入 y 或 n")
+	}
+}
+
+func (ui *UI) promptDuration(label string, current time.Duration) time.Duration {
+	for {
+		raw := ui.promptDefault(label, current.String())
+		v, err := time.ParseDuration(raw)
+		if err == nil {
+			return v
+		}
+		fmt.Println("无效 duration，例如 10s、5m、1h")
+	}
+}
+
+func (ui *UI) promptIndex(length int) int {
+	if length == 0 {
+		ui.message("列表为空")
+		return -1
+	}
+	raw := ui.prompt("编号")
+	idx, err := strconv.Atoi(raw)
+	if err != nil || idx < 1 || idx > length {
+		ui.message("无效编号")
+		return -1
+	}
+	return idx - 1
+}
+
+func (ui *UI) confirm(label string) bool {
+	return ui.promptBool(label, false)
+}
+
+func (ui *UI) message(text string) {
+	fmt.Println(text)
+	ui.pause()
+}
+
+func (ui *UI) pause() {
+	fmt.Print("按回车继续...")
+	_, _ = ui.reader.ReadString('\n')
+}
+
+func (ui *UI) clear() {
+	fmt.Print("\033[H\033[2J")
+}
+
+func yesNo(v bool) string {
+	if v {
+		return "有未保存修改"
+	}
+	return "无"
+}

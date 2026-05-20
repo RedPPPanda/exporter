@@ -67,6 +67,31 @@ configs/exporter.yaml
 ./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml --print-metrics
 ```
 
+配置工具模式：
+
+```bash
+# 生成默认配置。目标文件已存在时会拒绝覆盖
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-init
+
+# 校验配置
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-check
+
+# 打印合并后的配置
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-print
+
+# 进入交互式配置菜单，不启动 HTTP 服务，不占用端口
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-ui
+
+# 使用 $EDITOR 直接编辑 YAML，退出编辑器后自动校验
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-edit
+```
+
+`--config-ui` 保存时会先备份原文件，备份文件格式类似：
+
+```text
+/etc/node-metrics-exporter/exporter.yaml.bak.20260520-170000
+```
+
 接口：
 
 ```text

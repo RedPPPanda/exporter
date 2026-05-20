@@ -1,7 +1,9 @@
 package config
 
 import (
+	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -22,6 +24,13 @@ func (d *Duration) UnmarshalYAML(value *yaml.Node) error {
 	}
 	d.Duration = parsed
 	return nil
+}
+
+func (d Duration) MarshalYAML() (interface{}, error) {
+	if d.Duration == 0 {
+		return "0s", nil
+	}
+	return d.Duration.String(), nil
 }
 
 type Config struct {
@@ -186,4 +195,66 @@ func Load(path string) (Config, error) {
 		cfg.Metrics.Prefix = "node_ext"
 	}
 	return cfg, nil
+}
+
+func Save(path string, cfg Config) error {
+	if err := Validate(cfg); err != nil {
+		return err
+	}
+	data, err := yaml.Marshal(cfg)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+func SaveWithBackup(path string, cfg Config) (string, error) {
+	var backup string
+	if _, err := os.Stat(path); err == nil {
+		backup = fmt.Sprintf("%s.bak.%s", path, time.Now().Format("20060102-150405"))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		if err := os.WriteFile(backup, data, 0644); err != nil {
+			return "", err
+		}
+	}
+	if err := Save(path, cfg); err != nil {
+		return backup, err
+	}
+	return backup, nil
+}
+
+func WriteDefault(path string, overwrite bool) error {
+	if !overwrite {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("config already exists: %s", path)
+		}
+	}
+	return Save(path, Default())
+}
+
+func ToYAML(cfg Config) ([]byte, error) {
+	return yaml.Marshal(cfg)
+}
+
+func Validate(cfg Config) error {
+	if cfg.Server.Listen == "" {
+		return fmt.Errorf("server.listen is required")
+	}
+	if cfg.Server.MetricsPath == "" {
+		return fmt.Errorf("server.metrics_path is required")
+	}
+	if cfg.Metrics.Prefix == "" {
+		return fmt.Errorf("metrics.prefix is required")
+	}
+	return nil
 }

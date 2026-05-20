@@ -21,17 +21,60 @@ import (
 	"node-metrics-exporter/internal/collector/system"
 	"node-metrics-exporter/internal/collector/users"
 	"node-metrics-exporter/internal/config"
+	"node-metrics-exporter/internal/configui"
 	"node-metrics-exporter/internal/metrics"
 )
 
 func main() {
 	configPath := flag.String("config", "configs/exporter.yaml", "Path to exporter config file")
 	printMetrics := flag.Bool("print-metrics", false, "Collect once, print Prometheus metrics to stdout, and exit")
+	configInit := flag.Bool("config-init", false, "Write default config to --config path and exit")
+	configCheck := flag.Bool("config-check", false, "Validate --config and exit")
+	configPrint := flag.Bool("config-print", false, "Print merged config and exit")
+	configUI := flag.Bool("config-ui", false, "Open interactive config editor and exit")
+	configEdit := flag.Bool("config-edit", false, "Open --config in $EDITOR, validate, and exit")
 	flag.Parse()
+
+	if *configInit {
+		if err := config.WriteDefault(*configPath, false); err != nil {
+			log.Fatalf("init config: %v", err)
+		}
+		fmt.Printf("wrote default config: %s\n", *configPath)
+		return
+	}
+
+	if *configEdit {
+		if err := configui.EditWithEditor(*configPath); err != nil {
+			log.Fatalf("edit config: %v", err)
+		}
+		fmt.Println("config ok")
+		return
+	}
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		log.Fatalf("load config: %v", err)
+	}
+	if *configCheck {
+		if err := config.Validate(cfg); err != nil {
+			log.Fatalf("config invalid: %v", err)
+		}
+		fmt.Println("config ok")
+		return
+	}
+	if *configPrint {
+		data, err := config.ToYAML(cfg)
+		if err != nil {
+			log.Fatalf("print config: %v", err)
+		}
+		fmt.Print(string(data))
+		return
+	}
+	if *configUI {
+		if err := configui.Run(*configPath, cfg); err != nil {
+			log.Fatalf("config ui: %v", err)
+		}
+		return
 	}
 
 	store := metrics.NewStore(cfg.Metrics.Prefix)
