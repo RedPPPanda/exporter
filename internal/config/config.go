@@ -106,8 +106,12 @@ type IBConfig struct {
 }
 
 type NVIDIAConfig struct {
-	CollectorConfig `yaml:",inline"`
-	Command         string `yaml:"command"`
+	CollectorConfig  `yaml:",inline"`
+	Command          string   `yaml:"command"`
+	CollectProcesses bool     `yaml:"collect_processes"`
+	IncludeUserLabel bool     `yaml:"include_user_label"`
+	UIDLookupCommand string   `yaml:"uid_lookup_command"`
+	UIDCacheTTL      Duration `yaml:"uid_cache_ttl"`
 }
 
 type CustomCommandConfig struct {
@@ -159,7 +163,7 @@ func Default() Config {
 			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
 			Services:    ServicesConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
 			IB:          IBConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Prefer: "auto"},
-			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(10*time.Second, 5*time.Second), Command: "nvidia-smi"},
+			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(60*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor"},
 			Slurm: SlurmConfig{

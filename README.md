@@ -457,20 +457,32 @@ node_ext_ib_source{source="sysfs"} 1
 ```yaml
 nvidia:
   enabled: true
-  interval: 10s
-  timeout: 5s
+  interval: 30s
+  timeout: 10s
   command: "nvidia-smi"
+  collect_processes: true
+  include_user_label: true
+  uid_lookup_command: "getent"
+  uid_cache_ttl: 12h
 ```
 
 参数：
 
 - `command`：`nvidia-smi` 路径。默认从 `PATH` 查找。
+- `collect_processes`：是否采集 `nvidia-smi --query-compute-apps`，用于进程级 GPU 显存和 Slurm job GPU 显存聚合。
+- `include_user_label`：进程和 job GPU 指标是否带 `user` label。
+- `uid_lookup_command`：进程 UID 到用户名的解析命令，默认 `getent`。为空时直接使用 UID 字符串，避免访问 NSS/LDAP。
+- `uid_cache_ttl`：UID 解析缓存时间，默认 12h。
 
 执行命令：
 
 ```bash
 nvidia-smi \
-  --query-gpu=index,uuid,name,utilization.gpu,memory.total,memory.used,temperature.gpu,power.draw,fan.speed \
+  --query-gpu=index,uuid,name,driver_version,persistence_mode,utilization.gpu,utilization.memory,memory.total,memory.used,temperature.gpu,power.draw,power.limit,clocks.sm,clocks.mem,clocks.gr,pcie.link.gen.current,pcie.link.width.current,fan.speed \
+  --format=csv,noheader,nounits
+
+nvidia-smi \
+  --query-compute-apps=pid,gpu_uuid,process_name,used_memory \
   --format=csv,noheader,nounits
 ```
 
@@ -479,17 +491,32 @@ nvidia-smi \
 ```text
 node_ext_gpu_info{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_utilization_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_memory_utilization_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_memory_total_bytes{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_memory_used_bytes{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_memory_free_bytes{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_temperature_celsius{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_power_watts{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_power_limit_watts{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_clock_sm_mhz{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_clock_memory_mhz{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_clock_graphics_mhz{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_pcie_link_gen_current{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_pcie_link_width_current{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_fan_speed_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_process_memory_used_bytes{pid="1234",uuid="GPU-xxx",process="python",job_id="12345",user="alice"}
+node_ext_slurm_job_gpu_memory_used_bytes{job_id="12345",uuid="GPU-xxx",user="alice"}
+node_ext_slurm_job_gpu_processes{job_id="12345",uuid="GPU-xxx",user="alice"}
 ```
 
 说明：
 
 - GPU 利用率和风扇转速输出为 ratio，例如 `80%` 输出 `0.8`。
 - 显存从 MiB 转为 bytes。
+- 进程级 GPU 显存来自 `--query-compute-apps`。
+- 如果进程环境变量里存在 `SLURM_JOB_ID` 或 `SLURM_JOBID`，会聚合出 Slurm job 级 GPU 显存。
+- 这不是完整 DCGM API 实现，但覆盖了 DCGM exporter 中常用的基础 GPU 运行状态、功率、时钟、PCIe 和进程显存指标。
+- ECC、XID、NVLink、MIG、profiling 指标后续需要 DCGM/hostengine 模式或额外命令支持。
 - 没有 `nvidia-smi` 时只会导致该 collector `up=0`。
 
 ## accelerator_custom

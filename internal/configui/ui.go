@@ -269,15 +269,32 @@ func (ui *UI) editChecks() {
 func (ui *UI) editNVIDIA() {
 	for {
 		ui.clear()
+		n := &ui.cfg.Collectors.NVIDIA
 		fmt.Println("collectors.nvidia")
 		fmt.Println("1. 通用参数")
-		fmt.Println("2. command:", ui.cfg.Collectors.NVIDIA.Command)
+		fmt.Println("2. command:", n.Command)
+		fmt.Println("3. collect_processes:", n.CollectProcesses)
+		fmt.Println("4. include_user_label:", n.IncludeUserLabel)
+		fmt.Println("5. uid_lookup_command:", n.UIDLookupCommand)
+		fmt.Println("6. uid_cache_ttl:", n.UIDCacheTTL.Duration)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
-			ui.editCollector("collectors.nvidia", &ui.cfg.Collectors.NVIDIA.CollectorConfig)
+			ui.editCollector("collectors.nvidia", &n.CollectorConfig)
 		case "2":
-			ui.cfg.Collectors.NVIDIA.Command = ui.promptDefault("command", ui.cfg.Collectors.NVIDIA.Command)
+			n.Command = ui.promptDefault("command", n.Command)
+			ui.dirty = true
+		case "3":
+			n.CollectProcesses = ui.promptBool("collect_processes", n.CollectProcesses)
+			ui.dirty = true
+		case "4":
+			n.IncludeUserLabel = ui.promptBool("include_user_label", n.IncludeUserLabel)
+			ui.dirty = true
+		case "5":
+			n.UIDLookupCommand = ui.promptDefault("uid_lookup_command", n.UIDLookupCommand)
+			ui.dirty = true
+		case "6":
+			n.UIDCacheTTL.Duration = ui.promptDuration("uid_cache_ttl", n.UIDCacheTTL.Duration)
 			ui.dirty = true
 		case "b":
 			return

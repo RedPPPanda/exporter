@@ -83,9 +83,13 @@ collectors:
 
   nvidia:
     enabled: true
-    interval: 10s
-    timeout: 5s
+    interval: 30s
+    timeout: 10s
     command: "nvidia-smi"
+    collect_processes: true
+    include_user_label: true
+    uid_lookup_command: "getent"
+    uid_cache_ttl: 12h
 
   # Reserved for non-NVIDIA accelerators. Parser support will be added when
   # the target device command output is known.
