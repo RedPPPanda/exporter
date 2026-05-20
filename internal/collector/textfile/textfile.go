@@ -4,19 +4,29 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 
+	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
 
 type Collector struct {
-	directories []string
+	directories       []string
+	maxFileSizeBytes  int64
+	includeMetricExpr []*regexp.Regexp
+	excludeMetricExpr []*regexp.Regexp
 }
 
 func New(cfg config.TextfileConfig) *Collector {
-	return &Collector{directories: cfg.Directories}
+	return &Collector{
+		directories:       cfg.Directories,
+		maxFileSizeBytes:  cfg.MaxFileSizeBytes,
+		includeMetricExpr: collector.CompileRegexps(cfg.IncludeMetrics),
+		excludeMetricExpr: collector.CompileRegexps(cfg.ExcludeMetrics),
+	}
 }
 
 func (c *Collector) Name() string { return "textfile" }
@@ -30,9 +40,13 @@ func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
 			if err != nil {
 				continue
 			}
-			data, err := os.ReadFile(path)
 			success := 0.0
-			if err == nil {
+			var data []byte
+			var readErr error
+			if c.maxFileSizeBytes <= 0 || info.Size() <= c.maxFileSizeBytes {
+				data, readErr = os.ReadFile(path)
+			}
+			if readErr == nil && data != nil {
 				success = 1
 			}
 			out = append(out,
@@ -40,15 +54,15 @@ func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
 				metrics.Metric{Name: "textfile_size_bytes", Labels: map[string]string{"file": path}, Value: float64(info.Size())},
 				metrics.Metric{Name: "textfile_scrape_success", Labels: map[string]string{"file": path}, Value: success},
 			)
-			if err == nil {
-				out = append(out, parseProm(string(data))...)
+			if readErr == nil && data != nil {
+				out = append(out, c.parseProm(string(data))...)
 			}
 		}
 	}
 	return out, nil
 }
 
-func parseProm(data string) []metrics.Metric {
+func (c *Collector) parseProm(data string) []metrics.Metric {
 	var out []metrics.Metric
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
@@ -67,9 +81,19 @@ func parseProm(data string) []metrics.Metric {
 		if name == "" {
 			continue
 		}
+		if !c.includeMetric(name) || collector.MatchesAny(name, c.excludeMetricExpr) {
+			continue
+		}
 		out = append(out, metrics.Metric{Name: name, Labels: labels, Value: value})
 	}
 	return out
+}
+
+func (c *Collector) includeMetric(name string) bool {
+	if len(c.includeMetricExpr) == 0 {
+		return true
+	}
+	return collector.MatchesAny(name, c.includeMetricExpr)
 }
 
 func splitNameLabels(raw string) (string, map[string]string) {

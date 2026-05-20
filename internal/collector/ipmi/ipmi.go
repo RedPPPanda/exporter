@@ -2,6 +2,7 @@ package ipmi
 
 import (
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -11,8 +12,10 @@ import (
 )
 
 type Collector struct {
-	command string
-	mode    string
+	command        string
+	mode           string
+	includeSensors []*regexp.Regexp
+	excludeSensors []*regexp.Regexp
 }
 
 func New(cfg config.IPMIConfig) *Collector {
@@ -22,7 +25,12 @@ func New(cfg config.IPMIConfig) *Collector {
 	if cfg.Mode == "" {
 		cfg.Mode = "sensor"
 	}
-	return &Collector{command: cfg.Command, mode: cfg.Mode}
+	return &Collector{
+		command:        cfg.Command,
+		mode:           cfg.Mode,
+		includeSensors: collector.CompileRegexps(cfg.IncludeSensors),
+		excludeSensors: collector.CompileRegexps(cfg.ExcludeSensors),
+	}
 }
 
 func (c *Collector) Name() string { return "ipmi" }
@@ -39,6 +47,9 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		name := strings.TrimSpace(parts[0])
+		if !c.includeSensor(name) || collector.MatchesAny(name, c.excludeSensors) {
+			continue
+		}
 		raw := strings.TrimSpace(parts[1])
 		unit := strings.TrimSpace(parts[2])
 		value, ok := parseValue(raw)
@@ -60,6 +71,13 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		}
 	}
 	return ms, nil
+}
+
+func (c *Collector) includeSensor(name string) bool {
+	if len(c.includeSensors) == 0 {
+		return true
+	}
+	return collector.MatchesAny(name, c.includeSensors)
 }
 
 func splitSensor(line string) []string {

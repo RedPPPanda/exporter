@@ -91,6 +91,9 @@ collectors:
     timeout: 5s
     directories:
       - /var/lib/node_exporter/textfile_collector
+    max_file_size_bytes: 1048576
+    include_metrics: []
+    exclude_metrics: []
 
   filesystem:
     enabled: true
@@ -126,6 +129,10 @@ collectors:
     # Optional: list critical mountpoints that must exist. Missing entries
     # produce node_ext_node_filesystem_mount_present=0 and healthy=0.
     expected_mountpoints: []
+    # Optional: only these extra mountpoints emit mount_healthy by default.
+    # Set check_all_mounts_health=true to emit health for every collected mount.
+    health_check_mountpoints: []
+    check_all_mounts_health: false
 
   checks:
     enabled: false
@@ -137,7 +144,7 @@ collectors:
 
   services:
     enabled: true
-    interval: 30s
+    interval: 60s
     timeout: 5s
     names:
       - gpfs.service
@@ -155,6 +162,7 @@ collectors:
     interval: 30s
     timeout: 10s
     command: "nvidia-smi"
+    profile: "extended" # basic or extended; extended falls back to basic.
     collect_processes: true
     include_user_label: true
     uid_lookup_command: "getent"
@@ -172,10 +180,16 @@ collectors:
 
   ipmi:
     enabled: true
-    interval: 60s
+    interval: 300s
     timeout: 15s
     command: "ipmitool"
     mode: "sensor"
+    include_sensors:
+      - ".*Temp.*"
+      - ".*Fan.*"
+      - ".*Power.*"
+      - ".*Volt.*"
+    exclude_sensors: []
 
   slurm:
     enabled: true
@@ -186,6 +200,31 @@ collectors:
     node_name: ""
     collect_processes: true
     include_user_label: true
+    process_discovery:
+      # cgroup avoids scanning every /proc/<pid>/environ on busy nodes.
+      # environ is kept as a compatibility fallback.
+      methods:
+        - cgroup
+        - environ
+    cgroup:
+      enabled: true
+      roots:
+        - /sys/fs/cgroup/system.slice/slurmstepd.scope
+        - /sys/fs/cgroup/slurm
+        - /sys/fs/cgroup
+      max_walk_depth: 10
+      job_dir_patterns:
+        - "job_([0-9]+)"
+        - "job([0-9]+)"
+        - "slurmstepd.*job_([0-9]+)"
+      proc_file_patterns:
+        - "step_*/user/task_*/cgroup.procs"
+        - "step_*/cgroup.procs"
+        - "cgroup.procs"
+        - "tasks"
+      memory_current_files:
+        - memory.current
+        - memory.usage_in_bytes
     user_resolve:
       enabled: true
       refresh_interval: 300s

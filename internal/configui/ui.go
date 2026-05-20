@@ -356,12 +356,22 @@ func (ui *UI) editTextfile() {
 		fmt.Println("collectors.textfile")
 		fmt.Println("1. 通用参数")
 		fmt.Println("2. directories")
+		fmt.Println("3. max_file_size_bytes:", ui.cfg.Collectors.Textfile.MaxFileSizeBytes)
+		fmt.Println("4. include_metrics")
+		fmt.Println("5. exclude_metrics")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
 			ui.editCollector("collectors.textfile", &ui.cfg.Collectors.Textfile.CollectorConfig)
 		case "2":
 			ui.editStringList("directories", &ui.cfg.Collectors.Textfile.Directories)
+		case "3":
+			ui.cfg.Collectors.Textfile.MaxFileSizeBytes = ui.promptInt64("max_file_size_bytes", ui.cfg.Collectors.Textfile.MaxFileSizeBytes)
+			ui.dirty = true
+		case "4":
+			ui.editStringList("include_metrics", &ui.cfg.Collectors.Textfile.IncludeMetrics)
+		case "5":
+			ui.editStringList("exclude_metrics", &ui.cfg.Collectors.Textfile.ExcludeMetrics)
 		case "b":
 			return
 		}
@@ -376,6 +386,8 @@ func (ui *UI) editFilesystem() {
 		fmt.Println("2. exclude_fstypes")
 		fmt.Println("3. exclude_mountpoints")
 		fmt.Println("4. expected_mountpoints")
+		fmt.Println("5. health_check_mountpoints")
+		fmt.Println("6. check_all_mounts_health:", ui.cfg.Collectors.Filesystem.CheckAllMountsHealth)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -386,6 +398,11 @@ func (ui *UI) editFilesystem() {
 			ui.editStringList("exclude_mountpoints", &ui.cfg.Collectors.Filesystem.ExcludeMountpoints)
 		case "4":
 			ui.editStringList("expected_mountpoints", &ui.cfg.Collectors.Filesystem.ExpectedMountpoints)
+		case "5":
+			ui.editStringList("health_check_mountpoints", &ui.cfg.Collectors.Filesystem.HealthCheckMountpoints)
+		case "6":
+			ui.cfg.Collectors.Filesystem.CheckAllMountsHealth = ui.promptBool("check_all_mounts_health", ui.cfg.Collectors.Filesystem.CheckAllMountsHealth)
+			ui.dirty = true
 		case "b":
 			return
 		}
@@ -417,10 +434,11 @@ func (ui *UI) editNVIDIA() {
 		fmt.Println("collectors.nvidia")
 		fmt.Println("1. 通用参数")
 		fmt.Println("2. command:", n.Command)
-		fmt.Println("3. collect_processes:", n.CollectProcesses)
-		fmt.Println("4. include_user_label:", n.IncludeUserLabel)
-		fmt.Println("5. uid_lookup_command:", n.UIDLookupCommand)
-		fmt.Println("6. uid_cache_ttl:", n.UIDCacheTTL.Duration)
+		fmt.Println("3. profile:", n.Profile)
+		fmt.Println("4. collect_processes:", n.CollectProcesses)
+		fmt.Println("5. include_user_label:", n.IncludeUserLabel)
+		fmt.Println("6. uid_lookup_command:", n.UIDLookupCommand)
+		fmt.Println("7. uid_cache_ttl:", n.UIDCacheTTL.Duration)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -429,15 +447,18 @@ func (ui *UI) editNVIDIA() {
 			n.Command = ui.promptDefault("command", n.Command)
 			ui.dirty = true
 		case "3":
-			n.CollectProcesses = ui.promptBool("collect_processes", n.CollectProcesses)
+			n.Profile = ui.promptDefault("profile (basic/extended)", n.Profile)
 			ui.dirty = true
 		case "4":
-			n.IncludeUserLabel = ui.promptBool("include_user_label", n.IncludeUserLabel)
+			n.CollectProcesses = ui.promptBool("collect_processes", n.CollectProcesses)
 			ui.dirty = true
 		case "5":
-			n.UIDLookupCommand = ui.promptDefault("uid_lookup_command", n.UIDLookupCommand)
+			n.IncludeUserLabel = ui.promptBool("include_user_label", n.IncludeUserLabel)
 			ui.dirty = true
 		case "6":
+			n.UIDLookupCommand = ui.promptDefault("uid_lookup_command", n.UIDLookupCommand)
+			ui.dirty = true
+		case "7":
 			n.UIDCacheTTL.Duration = ui.promptDuration("uid_cache_ttl", n.UIDCacheTTL.Duration)
 			ui.dirty = true
 		case "b":
@@ -453,6 +474,8 @@ func (ui *UI) editIPMI() {
 		fmt.Println("1. 通用参数")
 		fmt.Println("2. command:", ui.cfg.Collectors.IPMI.Command)
 		fmt.Println("3. mode:", ui.cfg.Collectors.IPMI.Mode)
+		fmt.Println("4. include_sensors")
+		fmt.Println("5. exclude_sensors")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -463,6 +486,10 @@ func (ui *UI) editIPMI() {
 		case "3":
 			ui.cfg.Collectors.IPMI.Mode = ui.promptDefault("mode", ui.cfg.Collectors.IPMI.Mode)
 			ui.dirty = true
+		case "4":
+			ui.editStringList("include_sensors", &ui.cfg.Collectors.IPMI.IncludeSensors)
+		case "5":
+			ui.editStringList("exclude_sensors", &ui.cfg.Collectors.IPMI.ExcludeSensors)
 		case "b":
 			return
 		}
@@ -480,7 +507,9 @@ func (ui *UI) editSlurm() {
 		fmt.Println("4. node_name:", s.NodeName)
 		fmt.Println("5. collect_processes:", s.CollectProcesses)
 		fmt.Println("6. include_user_label:", s.IncludeUserLabel)
-		fmt.Println("7. user_resolve")
+		fmt.Println("7. process_discovery.methods")
+		fmt.Println("8. cgroup")
+		fmt.Println("9. user_resolve")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -501,7 +530,44 @@ func (ui *UI) editSlurm() {
 			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
 			ui.dirty = true
 		case "7":
+			ui.editStringList("methods", &s.ProcessDiscovery.Methods)
+		case "8":
+			ui.editSlurmCgroup()
+		case "9":
 			ui.editSlurmUserResolve()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmCgroup() {
+	for {
+		ui.clear()
+		cg := &ui.cfg.Collectors.Slurm.Cgroup
+		fmt.Println("collectors.slurm.cgroup")
+		fmt.Println("1. enabled:", cg.Enabled)
+		fmt.Println("2. roots")
+		fmt.Println("3. max_walk_depth:", cg.MaxWalkDepth)
+		fmt.Println("4. job_dir_patterns")
+		fmt.Println("5. proc_file_patterns")
+		fmt.Println("6. memory_current_files")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			cg.Enabled = ui.promptBool("enabled", cg.Enabled)
+			ui.dirty = true
+		case "2":
+			ui.editStringList("roots", &cg.Roots)
+		case "3":
+			cg.MaxWalkDepth = int(ui.promptInt64("max_walk_depth", int64(cg.MaxWalkDepth)))
+			ui.dirty = true
+		case "4":
+			ui.editStringList("job_dir_patterns", &cg.JobDirPatterns)
+		case "5":
+			ui.editStringList("proc_file_patterns", &cg.ProcFilePatterns)
+		case "6":
+			ui.editStringList("memory_current_files", &cg.MemoryCurrentFiles)
 		case "b":
 			return
 		}
@@ -711,6 +777,17 @@ func (ui *UI) promptDuration(label string, current time.Duration) time.Duration 
 			return v
 		}
 		fmt.Println("无效 duration，例如 10s、5m、1h")
+	}
+}
+
+func (ui *UI) promptInt64(label string, current int64) int64 {
+	for {
+		raw := ui.promptDefault(label, strconv.FormatInt(current, 10))
+		v, err := strconv.ParseInt(raw, 10, 64)
+		if err == nil {
+			return v
+		}
+		fmt.Println("无效整数")
 	}
 }
 

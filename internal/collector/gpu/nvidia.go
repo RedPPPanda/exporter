@@ -16,6 +16,7 @@ import (
 
 type NVIDIA struct {
 	command          string
+	profile          string
 	collectProcesses bool
 	includeUserLabel bool
 	uidLookupCommand string
@@ -40,8 +41,12 @@ func NewNVIDIA(cfg config.NVIDIAConfig) *NVIDIA {
 	if cfg.UIDCacheTTL.Duration == 0 {
 		cfg.UIDCacheTTL.Duration = 12 * time.Hour
 	}
+	if cfg.Profile == "" {
+		cfg.Profile = "extended"
+	}
 	return &NVIDIA{
 		command:          cfg.Command,
+		profile:          cfg.Profile,
 		collectProcesses: cfg.CollectProcesses,
 		includeUserLabel: cfg.IncludeUserLabel,
 		uidLookupCommand: cfg.UIDLookupCommand,
@@ -64,7 +69,19 @@ func (c *NVIDIA) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *NVIDIA) collectGPU(ctx context.Context) ([]metrics.Metric, error) {
-	query := strings.Join([]string{
+	fields := nvidiaBasicFields()
+	if strings.EqualFold(c.profile, "extended") {
+		fields = nvidiaExtendedFields()
+	}
+	ms, err := c.collectGPUFields(ctx, fields)
+	if err == nil || !strings.EqualFold(c.profile, "extended") {
+		return ms, err
+	}
+	return c.collectGPUFields(ctx, nvidiaBasicFields())
+}
+
+func nvidiaBasicFields() []string {
+	return []string{
 		"index",
 		"uuid",
 		"name",
@@ -76,6 +93,12 @@ func (c *NVIDIA) collectGPU(ctx context.Context) ([]metrics.Metric, error) {
 		"memory.used",
 		"temperature.gpu",
 		"power.draw",
+		"fan.speed",
+	}
+}
+
+func nvidiaExtendedFields() []string {
+	return append(nvidiaBasicFields()[:len(nvidiaBasicFields())-1], []string{
 		"power.limit",
 		"clocks.sm",
 		"clocks.mem",
@@ -83,7 +106,11 @@ func (c *NVIDIA) collectGPU(ctx context.Context) ([]metrics.Metric, error) {
 		"pcie.link.gen.current",
 		"pcie.link.width.current",
 		"fan.speed",
-	}, ",")
+	}...)
+}
+
+func (c *NVIDIA) collectGPUFields(ctx context.Context, fields []string) ([]metrics.Metric, error) {
+	query := strings.Join(fields, ",")
 	out, err := collector.RunCommand(ctx, c.command, "--query-gpu="+query, "--format=csv,noheader,nounits")
 	if err != nil {
 		if noNVIDIA(out) {
@@ -99,27 +126,39 @@ func (c *NVIDIA) collectGPU(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	var ms []metrics.Metric
 	for _, row := range rows {
-		if len(row) < 18 {
+		values := mapRow(fields, row)
+		if len(values) == 0 {
 			continue
 		}
-		labels := map[string]string{"index": trim(row[0]), "uuid": trim(row[1]), "name": trim(row[2])}
-		ms = append(ms, metrics.Metric{Name: "gpu_info", Labels: merge(labels, map[string]string{"driver_version": trim(row[3]), "persistence_mode": trim(row[4])}), Value: 1})
-		ms = appendMaybe(ms, "gpu_utilization_ratio", percent(row[5]), labels)
-		ms = appendMaybe(ms, "gpu_memory_utilization_ratio", percent(row[6]), labels)
-		ms = appendMaybe(ms, "gpu_memory_total_bytes", mib(row[7]), labels)
-		ms = appendMaybe(ms, "gpu_memory_used_bytes", mib(row[8]), labels)
-		ms = appendMaybe(ms, "gpu_memory_free_bytes", mibDiff(row[7], row[8]), labels)
-		ms = appendMaybe(ms, "gpu_temperature_celsius", parse(row[9]), labels)
-		ms = appendMaybe(ms, "gpu_power_watts", parse(row[10]), labels)
-		ms = appendMaybe(ms, "gpu_power_limit_watts", parse(row[11]), labels)
-		ms = appendMaybe(ms, "gpu_clock_sm_mhz", parse(row[12]), labels)
-		ms = appendMaybe(ms, "gpu_clock_memory_mhz", parse(row[13]), labels)
-		ms = appendMaybe(ms, "gpu_clock_graphics_mhz", parse(row[14]), labels)
-		ms = appendMaybe(ms, "gpu_pcie_link_gen_current", parse(row[15]), labels)
-		ms = appendMaybe(ms, "gpu_pcie_link_width_current", parse(row[16]), labels)
-		ms = appendMaybe(ms, "gpu_fan_speed_ratio", percent(row[17]), labels)
+		labels := map[string]string{"index": trim(values["index"]), "uuid": trim(values["uuid"]), "name": trim(values["name"])}
+		ms = append(ms, metrics.Metric{Name: "gpu_info", Labels: merge(labels, map[string]string{"driver_version": trim(values["driver_version"]), "persistence_mode": trim(values["persistence_mode"])}), Value: 1})
+		ms = appendMaybe(ms, "gpu_utilization_ratio", percent(values["utilization.gpu"]), labels)
+		ms = appendMaybe(ms, "gpu_memory_utilization_ratio", percent(values["utilization.memory"]), labels)
+		ms = appendMaybe(ms, "gpu_memory_total_bytes", mib(values["memory.total"]), labels)
+		ms = appendMaybe(ms, "gpu_memory_used_bytes", mib(values["memory.used"]), labels)
+		ms = appendMaybe(ms, "gpu_memory_free_bytes", mibDiff(values["memory.total"], values["memory.used"]), labels)
+		ms = appendMaybe(ms, "gpu_temperature_celsius", parse(values["temperature.gpu"]), labels)
+		ms = appendMaybe(ms, "gpu_power_watts", parse(values["power.draw"]), labels)
+		ms = appendMaybe(ms, "gpu_power_limit_watts", parse(values["power.limit"]), labels)
+		ms = appendMaybe(ms, "gpu_clock_sm_mhz", parse(values["clocks.sm"]), labels)
+		ms = appendMaybe(ms, "gpu_clock_memory_mhz", parse(values["clocks.mem"]), labels)
+		ms = appendMaybe(ms, "gpu_clock_graphics_mhz", parse(values["clocks.gr"]), labels)
+		ms = appendMaybe(ms, "gpu_pcie_link_gen_current", parse(values["pcie.link.gen.current"]), labels)
+		ms = appendMaybe(ms, "gpu_pcie_link_width_current", parse(values["pcie.link.width.current"]), labels)
+		ms = appendMaybe(ms, "gpu_fan_speed_ratio", percent(values["fan.speed"]), labels)
 	}
 	return ms, nil
+}
+
+func mapRow(fields, row []string) map[string]string {
+	if len(row) < len(fields) {
+		return nil
+	}
+	out := map[string]string{}
+	for i, field := range fields {
+		out[field] = row[i]
+	}
+	return out
 }
 
 func (c *NVIDIA) collectApps(ctx context.Context) []metrics.Metric {

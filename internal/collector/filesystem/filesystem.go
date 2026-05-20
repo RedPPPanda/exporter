@@ -13,13 +13,21 @@ import (
 )
 
 type Collector struct {
-	excludeFSTypes      []string
-	excludeMountpoints  []string
-	expectedMountpoints []string
+	excludeFSTypes         []string
+	excludeMountpoints     []string
+	expectedMountpoints    []string
+	healthCheckMountpoints []string
+	checkAllMountsHealth   bool
 }
 
 func New(cfg config.FilesystemConfig) *Collector {
-	return &Collector{excludeFSTypes: cfg.ExcludeFSTypes, excludeMountpoints: cfg.ExcludeMountpoints, expectedMountpoints: cfg.ExpectedMountpoints}
+	return &Collector{
+		excludeFSTypes:         cfg.ExcludeFSTypes,
+		excludeMountpoints:     cfg.ExcludeMountpoints,
+		expectedMountpoints:    cfg.ExpectedMountpoints,
+		healthCheckMountpoints: cfg.HealthCheckMountpoints,
+		checkAllMountsHealth:   cfg.CheckAllMountsHealth,
+	}
 }
 
 func (c *Collector) Name() string { return "filesystem" }
@@ -31,6 +39,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	fsRes := collector.CompileRegexps(c.excludeFSTypes)
 	mpRes := collector.CompileRegexps(c.excludeMountpoints)
+	healthSet := c.healthSet()
 	var out []metrics.Metric
 	seen := map[string]bool{}
 	for _, m := range mounts {
@@ -38,12 +47,13 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		seen[m.mountpoint] = true
+		checkHealth := c.checkAllMountsHealth || healthSet[m.mountpoint]
 		st, err := statfsWithContext(ctx, m.mountpoint)
 		if err != nil {
-			out = append(out,
-				metrics.Metric{Name: "node_filesystem_mount_present", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1},
-				metrics.Metric{Name: "node_filesystem_mount_healthy", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 0},
-			)
+			out = append(out, metrics.Metric{Name: "node_filesystem_mount_present", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1})
+			if checkHealth {
+				out = append(out, metrics.Metric{Name: "node_filesystem_mount_healthy", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 0})
+			}
 			continue
 		}
 		labels := map[string]string{"device": m.device, "mountpoint": m.mountpoint, "fstype": m.fstype}
@@ -58,7 +68,6 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		}
 		out = append(out,
 			metrics.Metric{Name: "node_filesystem_mount_present", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1},
-			metrics.Metric{Name: "node_filesystem_mount_healthy", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1},
 			metrics.Metric{Name: "node_filesystem_size_bytes", Labels: labels, Value: float64(size)},
 			metrics.Metric{Name: "node_filesystem_free_bytes", Labels: labels, Value: float64(free)},
 			metrics.Metric{Name: "node_filesystem_avail_bytes", Labels: labels, Value: float64(avail)},
@@ -67,6 +76,9 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			metrics.Metric{Name: "node_filesystem_files_free", Labels: labels, Value: float64(filesFree)},
 			metrics.Metric{Name: "node_filesystem_readonly", Labels: labels, Value: readonly},
 		)
+		if checkHealth {
+			out = append(out, metrics.Metric{Name: "node_filesystem_mount_healthy", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1})
+		}
 	}
 	for _, mountpoint := range c.expectedMountpoints {
 		if seen[mountpoint] {
@@ -78,6 +90,17 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		)
 	}
 	return out, nil
+}
+
+func (c *Collector) healthSet() map[string]bool {
+	out := map[string]bool{}
+	for _, mountpoint := range c.expectedMountpoints {
+		out[mountpoint] = true
+	}
+	for _, mountpoint := range c.healthCheckMountpoints {
+		out[mountpoint] = true
+	}
+	return out
 }
 
 func statfsWithContext(ctx context.Context, mountpoint string) (syscall.Statfs_t, error) {

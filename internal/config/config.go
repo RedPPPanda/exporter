@@ -115,15 +115,20 @@ type NetstatConfig struct {
 }
 
 type TextfileConfig struct {
-	CollectorConfig `yaml:",inline"`
-	Directories     []string `yaml:"directories"`
+	CollectorConfig  `yaml:",inline"`
+	Directories      []string `yaml:"directories"`
+	MaxFileSizeBytes int64    `yaml:"max_file_size_bytes"`
+	IncludeMetrics   []string `yaml:"include_metrics"`
+	ExcludeMetrics   []string `yaml:"exclude_metrics"`
 }
 
 type FilesystemConfig struct {
-	CollectorConfig     `yaml:",inline"`
-	ExcludeFSTypes      []string `yaml:"exclude_fstypes"`
-	ExcludeMountpoints  []string `yaml:"exclude_mountpoints"`
-	ExpectedMountpoints []string `yaml:"expected_mountpoints"`
+	CollectorConfig        `yaml:",inline"`
+	ExcludeFSTypes         []string `yaml:"exclude_fstypes"`
+	ExcludeMountpoints     []string `yaml:"exclude_mountpoints"`
+	ExpectedMountpoints    []string `yaml:"expected_mountpoints"`
+	HealthCheckMountpoints []string `yaml:"health_check_mountpoints"`
+	CheckAllMountsHealth   bool     `yaml:"check_all_mounts_health"`
 }
 
 type ChecksConfig struct {
@@ -149,6 +154,7 @@ type IBConfig struct {
 type NVIDIAConfig struct {
 	CollectorConfig  `yaml:",inline"`
 	Command          string   `yaml:"command"`
+	Profile          string   `yaml:"profile"`
 	CollectProcesses bool     `yaml:"collect_processes"`
 	IncludeUserLabel bool     `yaml:"include_user_label"`
 	UIDLookupCommand string   `yaml:"uid_lookup_command"`
@@ -164,18 +170,35 @@ type CustomCommandConfig struct {
 
 type IPMIConfig struct {
 	CollectorConfig `yaml:",inline"`
-	Command         string `yaml:"command"`
-	Mode            string `yaml:"mode"`
+	Command         string   `yaml:"command"`
+	Mode            string   `yaml:"mode"`
+	IncludeSensors  []string `yaml:"include_sensors"`
+	ExcludeSensors  []string `yaml:"exclude_sensors"`
 }
 
 type SlurmConfig struct {
 	CollectorConfig  `yaml:",inline"`
-	Scontrol         string                 `yaml:"scontrol"`
-	Squeue           string                 `yaml:"squeue"`
-	NodeName         string                 `yaml:"node_name"`
-	CollectProcesses bool                   `yaml:"collect_processes"`
-	IncludeUserLabel bool                   `yaml:"include_user_label"`
-	UserResolve      SlurmUserResolveConfig `yaml:"user_resolve"`
+	Scontrol         string                      `yaml:"scontrol"`
+	Squeue           string                      `yaml:"squeue"`
+	NodeName         string                      `yaml:"node_name"`
+	CollectProcesses bool                        `yaml:"collect_processes"`
+	IncludeUserLabel bool                        `yaml:"include_user_label"`
+	ProcessDiscovery SlurmProcessDiscoveryConfig `yaml:"process_discovery"`
+	Cgroup           SlurmCgroupConfig           `yaml:"cgroup"`
+	UserResolve      SlurmUserResolveConfig      `yaml:"user_resolve"`
+}
+
+type SlurmProcessDiscoveryConfig struct {
+	Methods []string `yaml:"methods"`
+}
+
+type SlurmCgroupConfig struct {
+	Enabled            bool     `yaml:"enabled"`
+	Roots              []string `yaml:"roots"`
+	MaxWalkDepth       int      `yaml:"max_walk_depth"`
+	JobDirPatterns     []string `yaml:"job_dir_patterns"`
+	ProcFilePatterns   []string `yaml:"proc_file_patterns"`
+	MemoryCurrentFiles []string `yaml:"memory_current_files"`
 }
 
 type SlurmUserResolveConfig struct {
@@ -206,20 +229,42 @@ func Default() Config {
 			Sockstat:    enabled(30*time.Second, 3*time.Second),
 			Ethtool:     EthtoolConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}, Command: "ethtool"},
 			Netstat:     NetstatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"Tcp_RetransSegs", "Tcp_InSegs", "Tcp_OutSegs", "Tcp_CurrEstab", "Ip_InDiscards", "Ip_OutDiscards"}},
-			Textfile:    TextfileConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, Directories: []string{"/var/lib/node_exporter/textfile_collector"}},
-			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}},
+			Textfile:    TextfileConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, Directories: []string{"/var/lib/node_exporter/textfile_collector"}, MaxFileSizeBytes: 1048576},
+			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}, CheckAllMountsHealth: false},
 			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
-			Services:    ServicesConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
+			Services:    ServicesConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
 			IB:          IBConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Prefer: "auto"},
-			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
+			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
-			IPMI:        IPMIConfig{CollectorConfig: enabled(60*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor"},
+			IPMI:        IPMIConfig{CollectorConfig: enabled(300*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
 			Slurm: SlurmConfig{
 				CollectorConfig:  enabled(30*time.Second, 10*time.Second),
 				Scontrol:         "scontrol",
 				Squeue:           "squeue",
 				CollectProcesses: true,
 				IncludeUserLabel: true,
+				ProcessDiscovery: SlurmProcessDiscoveryConfig{Methods: []string{"cgroup", "environ"}},
+				Cgroup: SlurmCgroupConfig{
+					Enabled: true,
+					Roots: []string{
+						"/sys/fs/cgroup/system.slice/slurmstepd.scope",
+						"/sys/fs/cgroup/slurm",
+						"/sys/fs/cgroup",
+					},
+					MaxWalkDepth: 10,
+					JobDirPatterns: []string{
+						`job_([0-9]+)`,
+						`job([0-9]+)`,
+						`slurmstepd.*job_([0-9]+)`,
+					},
+					ProcFilePatterns: []string{
+						"step_*/user/task_*/cgroup.procs",
+						"step_*/cgroup.procs",
+						"cgroup.procs",
+						"tasks",
+					},
+					MemoryCurrentFiles: []string{"memory.current", "memory.usage_in_bytes"},
+				},
 				UserResolve: SlurmUserResolveConfig{
 					Enabled:             true,
 					RefreshInterval:     Duration{5 * time.Minute},

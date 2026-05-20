@@ -479,6 +479,9 @@ textfile:
   timeout: 5s
   directories:
     - /var/lib/node_exporter/textfile_collector
+  max_file_size_bytes: 1048576
+  include_metrics: []
+  exclude_metrics: []
 ```
 
 说明：
@@ -487,6 +490,9 @@ textfile:
 - 忽略 `# HELP`、`# TYPE` 等注释行。
 - 支持普通 sample 行并合并到 exporter 输出。
 - 同时输出每个文件的 mtime、size 和读取成功状态。
+- `max_file_size_bytes`：单个 `.prom` 文件最大读取字节数，超出后只输出文件状态，`textfile_scrape_success=0`。
+- `include_metrics`：指标名正则白名单，空列表表示不过滤。
+- `exclude_metrics`：指标名正则黑名单，优先级高于白名单。
 - 默认关闭，避免把不可控的 textfile 指标重新引入。
 
 ## filesystem collector
@@ -514,6 +520,8 @@ filesystem:
   expected_mountpoints:
     - /home
     - /opt
+  health_check_mountpoints: []
+  check_all_mounts_health: false
 ```
 
 参数：
@@ -521,6 +529,8 @@ filesystem:
 - `exclude_fstypes`：排除指定文件系统类型。
 - `exclude_mountpoints`：排除指定挂载点，按正则匹配。
 - `expected_mountpoints`：期望存在的关键挂载点。挂载消失时会明确输出 `present=0` 和 `healthy=0`。
+- `health_check_mountpoints`：额外输出 `mount_healthy` 的挂载点列表。
+- `check_all_mounts_health`：是否对所有采集到的挂载点输出 `mount_healthy`。默认 false，避免高基数和过多健康指标。
 
 数据来源：
 
@@ -547,6 +557,7 @@ node_ext_node_filesystem_readonly{device="in-fs",fstype="gpfs",mountpoint="/home
 - `mount_present=0`：配置在 `expected_mountpoints` 中，但当前 mount 表里不存在。
 - `mount_healthy=1`：该挂载点 `statfs` 成功。
 - `mount_healthy=0`：挂载点缺失，或 `statfs` 失败。
+- 默认只有 `expected_mountpoints` 和 `health_check_mountpoints` 会输出 `mount_healthy`；如果需要每个挂载点都输出，把 `check_all_mounts_health` 设为 true。
 
 注意：
 
@@ -597,7 +608,7 @@ node_ext_check_file_changed{path="/etc/slurm/slurm.conf"}
 ```yaml
 services:
   enabled: true
-  interval: 30s
+  interval: 60s
   timeout: 5s
   names:
     - gpfs.service
@@ -671,6 +682,7 @@ nvidia:
   interval: 30s
   timeout: 10s
   command: "nvidia-smi"
+  profile: "extended"
   collect_processes: true
   include_user_label: true
   uid_lookup_command: "getent"
@@ -680,6 +692,7 @@ nvidia:
 参数：
 
 - `command`：`nvidia-smi` 路径。默认从 `PATH` 查找。
+- `profile`：GPU 查询档位，`basic` 或 `extended`。默认 `extended`，如果字段不兼容会自动回退到 `basic`。
 - `collect_processes`：是否采集 `nvidia-smi --query-compute-apps`，用于进程级 GPU 显存和 Slurm job GPU 显存聚合。
 - `include_user_label`：进程和 job GPU 指标是否带 `user` label。
 - `uid_lookup_command`：进程 UID 到用户名的解析命令，默认 `getent`。为空时直接使用 UID 字符串，避免访问 NSS/LDAP。
@@ -727,6 +740,7 @@ node_ext_slurm_job_gpu_processes{job_id="12345",uuid="GPU-xxx",user="alice"}
 - 进程级 GPU 显存来自 `--query-compute-apps`。
 - 如果进程环境变量里存在 `SLURM_JOB_ID` 或 `SLURM_JOBID`，会聚合出 Slurm job 级 GPU 显存。
 - 这不是完整 DCGM API 实现，但覆盖了 DCGM exporter 中常用的基础 GPU 运行状态、功率、时钟、PCIe 和进程显存指标。
+- `basic` 档只查基础状态、利用率、显存、温度、功率和风扇；`extended` 额外查 power limit、时钟和 PCIe 链路。
 - ECC、XID、NVLink、MIG、profiling 指标后续需要 DCGM/hostengine 模式或额外命令支持。
 - 没有 `nvidia-smi` 时只会导致该 collector `up=0`。
 
@@ -757,16 +771,25 @@ accelerator_custom:
 ```yaml
 ipmi:
   enabled: true
-  interval: 60s
+  interval: 300s
   timeout: 15s
   command: "ipmitool"
   mode: "sensor"
+  include_sensors:
+    - ".*Temp.*"
+    - ".*Fan.*"
+    - ".*Power.*"
+    - ".*Volt.*"
+  exclude_sensors: []
 ```
 
 参数：
 
 - `command`：`ipmitool` 路径。
 - `mode`：传给 `ipmitool` 的子命令，默认 `sensor`。
+- `include_sensors`：sensor 名称正则白名单，空列表表示不过滤。默认只保留温度、风扇、功率、电压类 sensor。
+- `exclude_sensors`：sensor 名称正则黑名单，优先级高于白名单。
+- 默认采集间隔为 300s，因为 BMC/IPMI 查询通常比 procfs/sysfs 慢且更重。
 
 默认执行：
 
@@ -806,6 +829,29 @@ slurm:
   node_name: ""
   collect_processes: true
   include_user_label: true
+  process_discovery:
+    methods:
+      - cgroup
+      - environ
+  cgroup:
+    enabled: true
+    roots:
+      - /sys/fs/cgroup/system.slice/slurmstepd.scope
+      - /sys/fs/cgroup/slurm
+      - /sys/fs/cgroup
+    max_walk_depth: 10
+    job_dir_patterns:
+      - "job_([0-9]+)"
+      - "job([0-9]+)"
+      - "slurmstepd.*job_([0-9]+)"
+    proc_file_patterns:
+      - "step_*/user/task_*/cgroup.procs"
+      - "step_*/cgroup.procs"
+      - "cgroup.procs"
+      - "tasks"
+    memory_current_files:
+      - memory.current
+      - memory.usage_in_bytes
   user_resolve:
     enabled: true
     refresh_interval: 300s
@@ -822,6 +868,13 @@ slurm:
 - `node_name`：Slurm 节点名。为空时使用系统 hostname。
 - `collect_processes`：是否采集本节点 Slurm 作业进程级指标。
 - `include_user_label`：是否在 Slurm job/process 指标里带 `user` label。这里的 user 来自 Slurm 或 UID 解析，不是 users collector 的登录状态判断。
+- `process_discovery.methods`：作业进程发现顺序。默认先 `cgroup`，无结果再回退 `environ`。
+- `cgroup.enabled`：是否启用 Slurm cgroup 进程发现。
+- `cgroup.roots`：Slurm cgroup 搜索根路径，不同集群可以按实际路径调整。
+- `cgroup.max_walk_depth`：每个 root 的最大递归深度，默认 10，防止兜底 root 扫描过深。
+- `cgroup.job_dir_patterns`：从 cgroup 路径中提取 job id 的正则，取第一个捕获组。
+- `cgroup.proc_file_patterns`：相对 job cgroup 目录的进程文件 glob，支持 `cgroup.procs` 和 cgroup v1 `tasks`。
+- `cgroup.memory_current_files`：相对 job cgroup 目录的当前内存文件名，用于输出 job cgroup 当前内存。
 - `user_resolve.enabled`：是否启用作业用户解析和缓存。
 - `user_resolve.refresh_interval`：批量刷新 `job_id -> user` 的最小间隔。默认 300s，避免每次采集都打 Slurm。
 - `user_resolve.job_user_cache_ttl`：`job_id -> user` 缓存有效期。默认 1h。
@@ -855,6 +908,12 @@ squeue -h -w <node> -t RUNNING -o "%i|%u"
 4. UID 通过 `getent passwd <uid>` 解析用户名，并按 `uid_cache_ttl` 缓存。
 5. 如果解析失败，按 `uid_negative_cache_ttl` 缓存 UID 字符串，避免频繁打 NSS/LDAP。
 
+作业进程发现逻辑：
+
+1. `cgroup`：在配置的 `cgroup.roots` 下查找匹配 `job_dir_patterns` 的目录，从 `proc_file_patterns` 读取 PID。这通常比全量扫描 `/proc/<pid>/environ` 更轻。
+2. `environ`：遍历 `/proc/<pid>/environ` 查找 `SLURM_JOB_ID` 或 `SLURM_JOBID`，作为兼容性回退。
+3. 找到 PID 后再读取 `/proc/<pid>/stat`、`/proc/<pid>/io`、`/proc/<pid>/comm` 和 `/proc/<pid>/status`。
+
 节点级指标：
 
 ```text
@@ -870,6 +929,8 @@ node_ext_slurm_node_jobs_running{node="gnode01"}
 
 进程级指标来源：
 
+- Slurm cgroup `cgroup.procs` 或 `tasks`
+- Slurm cgroup `memory.current` 或 `memory.usage_in_bytes`
 - `/proc/<pid>/environ`
 - `/proc/<pid>/stat`
 - `/proc/<pid>/io`
@@ -877,8 +938,8 @@ node_ext_slurm_node_jobs_running{node="gnode01"}
 
 识别逻辑：
 
-- 遍历 `/proc/<pid>`。
-- 从 `/proc/<pid>/environ` 查找 `SLURM_JOB_ID` 或 `SLURM_JOBID`。
+- 优先按 `process_discovery.methods` 从 cgroup 路径发现作业 PID。
+- cgroup 无结果时，回退遍历 `/proc/<pid>` 并从环境变量查找 `SLURM_JOB_ID` 或 `SLURM_JOBID`。
 - 找到后认为该进程属于对应 Slurm job。
 
 进程级指标：
@@ -890,6 +951,7 @@ node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",user="alice",pid="1234
 node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",user="alice",pid="1234",command="python"}
 node_ext_slurm_job_process_read_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
 node_ext_slurm_job_process_write_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_discovery_jobs{method="cgroup"}
 node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
 ```
 
@@ -897,6 +959,7 @@ job 级聚合指标：
 
 ```text
 node_ext_slurm_job_processes{job_id="12345",user="alice"}
+node_ext_slurm_job_cgroup_memory_current_bytes{job_id="12345",user="alice"}
 node_ext_slurm_job_cpu_seconds_total{job_id="12345",user="alice"}
 node_ext_slurm_job_memory_rss_bytes{job_id="12345",user="alice"}
 node_ext_slurm_job_read_bytes_total{job_id="12345",user="alice"}
@@ -925,7 +988,7 @@ Slurm 通常会使用 cgroup 管理 job 或 step 的 CPU、内存、设备等资
 
 - eBPF：按 cgroup id、pid、socket 或 task 统计收发字节，准确性最好，但需要内核能力和权限。
 - nftables/iptables owner 或 cgroup match：可做部分统计，但规则复杂，且对高性能网络、RDMA、容器场景有局限。
-- Slurm cgroup 路径聚合：如果节点统一使用 cgroup v2，并能稳定定位 job/step cgroup，可以先补 CPU/memory/io 的 cgroup 级统计；网络仍需要额外机制。
+- Slurm cgroup 路径聚合：当前已支持模板化定位 job cgroup，并读取 `cgroup.procs/tasks` 和当前内存；网络仍需要额外机制。
 - 采网卡级带宽 + 作业进程资源：当前版本已经能给节点网卡级网络和作业进程 CPU/内存/IO，网络归因后续单独做。
 
 因此 README 中的 `node_ext_slurm_job_process_network_metrics_supported{method="procfs"} 0` 是明确告诉使用方：当前 procfs 方案不支持进程级网络带宽。

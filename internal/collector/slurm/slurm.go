@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,9 @@ type Collector struct {
 	nodeName         string
 	collectProcesses bool
 	includeUserLabel bool
+	processMethods   []string
+	cgroup           config.SlurmCgroupConfig
+	jobDirPatterns   []*regexp.Regexp
 	userResolve      config.SlurmUserResolveConfig
 	procPrev         map[string]procSample
 	jobUserCache     map[string]cacheEntry
@@ -44,6 +48,11 @@ type jobAgg struct {
 	cpuSeconds float64
 }
 
+type discoveredJob struct {
+	pids        map[int]bool
+	memoryBytes float64
+}
+
 func New(cfg config.SlurmConfig) *Collector {
 	if cfg.Scontrol == "" {
 		cfg.Scontrol = "scontrol"
@@ -66,12 +75,24 @@ func New(cfg config.SlurmConfig) *Collector {
 	if cfg.UserResolve.UIDLookupCommand == "" {
 		cfg.UserResolve.UIDLookupCommand = "getent"
 	}
+	if len(cfg.ProcessDiscovery.Methods) == 0 {
+		cfg.ProcessDiscovery.Methods = []string{"cgroup", "environ"}
+	}
+	if len(cfg.Cgroup.ProcFilePatterns) == 0 {
+		cfg.Cgroup.ProcFilePatterns = []string{"cgroup.procs", "tasks"}
+	}
+	if cfg.Cgroup.MaxWalkDepth <= 0 {
+		cfg.Cgroup.MaxWalkDepth = 10
+	}
 	return &Collector{
 		scontrol:         cfg.Scontrol,
 		squeue:           cfg.Squeue,
 		nodeName:         cfg.NodeName,
 		collectProcesses: cfg.CollectProcesses,
 		includeUserLabel: cfg.IncludeUserLabel,
+		processMethods:   cfg.ProcessDiscovery.Methods,
+		cgroup:           cfg.Cgroup,
+		jobDirPatterns:   collector.CompileRegexps(cfg.Cgroup.JobDirPatterns),
 		userResolve:      cfg.UserResolve,
 		procPrev:         map[string]procSample{},
 		jobUserCache:     map[string]cacheEntry{},
@@ -181,8 +202,8 @@ func appendIntField(ms []metrics.Metric, name, raw string, labels map[string]str
 }
 
 func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
+	discovered, method := c.discoverJobProcesses(ctx)
+	if len(discovered) == 0 {
 		return nil
 	}
 	pageSize := float64(os.Getpagesize())
@@ -191,59 +212,61 @@ func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
 	var out []metrics.Metric
 	jobs := map[string]*jobAgg{}
 	jobUsers := map[string]string{}
-	for _, e := range entries {
-		select {
-		case <-ctx.Done():
-			return out
-		default:
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		jobID := slurmJobID(pid)
-		if jobID == "" {
-			continue
-		}
-		uid := processUID(pid)
-		userName := c.resolveJobUser(ctx, jobID, uid)
-		jobUsers[jobID] = userName
+	out = append(out, metrics.Metric{Name: "slurm_job_process_discovery_jobs", Labels: map[string]string{"method": method}, Value: float64(len(discovered))})
+	for jobID, job := range discovered {
 		if _, ok := jobs[jobID]; !ok {
 			jobs[jobID] = &jobAgg{}
 		}
-		jobs[jobID].processes++
-		labels := map[string]string{"job_id": jobID, "pid": strconv.Itoa(pid)}
-		if c.includeUserLabel {
-			labels["user"] = userName
-		}
-		if cmd := commandName(pid); cmd != "" {
-			labels["command"] = cmd
-		}
-		out = append(out, metrics.Metric{Name: "slurm_job_process_info", Labels: labels, Value: 1})
-		if utime, stime, rss, ok := processStat(pid); ok {
-			cpuTicks := utime + stime
-			out = append(out,
-				metrics.Metric{Name: "slurm_job_process_cpu_seconds_total", Labels: labels, Value: float64(cpuTicks) / 100.0},
-				metrics.Metric{Name: "slurm_job_process_memory_rss_bytes", Labels: labels, Value: float64(rss) * pageSize},
-			)
-			jobs[jobID].cpuSeconds += float64(cpuTicks) / 100.0
-			jobs[jobID].rssBytes += float64(rss) * pageSize
-			key := jobID + ":" + strconv.Itoa(pid)
-			if prev, ok := c.procPrev[key]; ok {
-				elapsed := now.Sub(prev.at).Seconds()
-				if elapsed > 0 && cpuTicks >= prev.cpuTicks {
-					out = append(out, metrics.Metric{Name: "slurm_job_process_cpu_usage_ratio", Labels: labels, Value: (float64(cpuTicks-prev.cpuTicks) / 100.0) / elapsed})
-				}
+		if job.memoryBytes >= 0 {
+			labels := map[string]string{"job_id": jobID}
+			if c.includeUserLabel {
+				labels["user"] = c.resolveJobUser(ctx, jobID, "")
 			}
-			nextPrev[key] = procSample{cpuTicks: cpuTicks, at: now}
+			out = append(out, metrics.Metric{Name: "slurm_job_cgroup_memory_current_bytes", Labels: labels, Value: job.memoryBytes})
 		}
-		if readBytes, writeBytes, ok := processIO(pid); ok {
-			out = append(out,
-				metrics.Metric{Name: "slurm_job_process_read_bytes_total", Labels: labels, Value: float64(readBytes)},
-				metrics.Metric{Name: "slurm_job_process_write_bytes_total", Labels: labels, Value: float64(writeBytes)},
-			)
-			jobs[jobID].readBytes += float64(readBytes)
-			jobs[jobID].writeBytes += float64(writeBytes)
+		for pid := range job.pids {
+			select {
+			case <-ctx.Done():
+				return out
+			default:
+			}
+			uid := processUID(pid)
+			userName := c.resolveJobUser(ctx, jobID, uid)
+			jobUsers[jobID] = userName
+			jobs[jobID].processes++
+			labels := map[string]string{"job_id": jobID, "pid": strconv.Itoa(pid)}
+			if c.includeUserLabel {
+				labels["user"] = userName
+			}
+			if cmd := commandName(pid); cmd != "" {
+				labels["command"] = cmd
+			}
+			out = append(out, metrics.Metric{Name: "slurm_job_process_info", Labels: labels, Value: 1})
+			if utime, stime, rss, ok := processStat(pid); ok {
+				cpuTicks := utime + stime
+				out = append(out,
+					metrics.Metric{Name: "slurm_job_process_cpu_seconds_total", Labels: labels, Value: float64(cpuTicks) / 100.0},
+					metrics.Metric{Name: "slurm_job_process_memory_rss_bytes", Labels: labels, Value: float64(rss) * pageSize},
+				)
+				jobs[jobID].cpuSeconds += float64(cpuTicks) / 100.0
+				jobs[jobID].rssBytes += float64(rss) * pageSize
+				key := jobID + ":" + strconv.Itoa(pid)
+				if prev, ok := c.procPrev[key]; ok {
+					elapsed := now.Sub(prev.at).Seconds()
+					if elapsed > 0 && cpuTicks >= prev.cpuTicks {
+						out = append(out, metrics.Metric{Name: "slurm_job_process_cpu_usage_ratio", Labels: labels, Value: (float64(cpuTicks-prev.cpuTicks) / 100.0) / elapsed})
+					}
+				}
+				nextPrev[key] = procSample{cpuTicks: cpuTicks, at: now}
+			}
+			if readBytes, writeBytes, ok := processIO(pid); ok {
+				out = append(out,
+					metrics.Metric{Name: "slurm_job_process_read_bytes_total", Labels: labels, Value: float64(readBytes)},
+					metrics.Metric{Name: "slurm_job_process_write_bytes_total", Labels: labels, Value: float64(writeBytes)},
+				)
+				jobs[jobID].readBytes += float64(readBytes)
+				jobs[jobID].writeBytes += float64(writeBytes)
+			}
 		}
 	}
 	for jobID, agg := range jobs {
@@ -262,6 +285,197 @@ func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
 	out = append(out, metrics.Metric{Name: "slurm_job_process_network_metrics_supported", Labels: map[string]string{"method": "procfs"}, Value: 0})
 	c.procPrev = nextPrev
 	return out
+}
+
+func (c *Collector) discoverJobProcesses(ctx context.Context) (map[string]*discoveredJob, string) {
+	var cgroupJobs map[string]*discoveredJob
+	for _, method := range c.processMethods {
+		switch strings.ToLower(strings.TrimSpace(method)) {
+		case "cgroup":
+			cgroupJobs = c.discoverCgroupJobs(ctx)
+			if hasDiscoveredPIDs(cgroupJobs) {
+				return cgroupJobs, "cgroup"
+			}
+		case "environ", "proc", "procfs":
+			jobs := c.discoverEnvironJobs(ctx)
+			if len(jobs) > 0 {
+				mergeDiscoveredJobs(jobs, cgroupJobs)
+				return jobs, "environ"
+			}
+		}
+	}
+	if len(cgroupJobs) > 0 {
+		return cgroupJobs, "cgroup"
+	}
+	return nil, ""
+}
+
+func hasDiscoveredPIDs(jobs map[string]*discoveredJob) bool {
+	for _, job := range jobs {
+		if len(job.pids) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func mergeDiscoveredJobs(dst, src map[string]*discoveredJob) {
+	for jobID, srcJob := range src {
+		dstJob := ensureDiscoveredJob(dst, jobID)
+		for pid := range srcJob.pids {
+			dstJob.pids[pid] = true
+		}
+		if srcJob.memoryBytes >= 0 {
+			dstJob.memoryBytes = srcJob.memoryBytes
+		}
+	}
+}
+
+func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]*discoveredJob {
+	if !c.cgroup.Enabled {
+		return nil
+	}
+	jobs := map[string]*discoveredJob{}
+	for _, root := range c.cgroup.Roots {
+		select {
+		case <-ctx.Done():
+			return jobs
+		default:
+		}
+		info, err := os.Stat(root)
+		if err != nil || !info.IsDir() {
+			continue
+		}
+		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+			if err != nil || !d.IsDir() {
+				return nil
+			}
+			if c.cgroup.MaxWalkDepth > 0 && pathDepth(root, path) > c.cgroup.MaxWalkDepth {
+				return filepath.SkipDir
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			jobID := c.jobIDFromPath(path)
+			if jobID == "" {
+				return nil
+			}
+			job := ensureDiscoveredJob(jobs, jobID)
+			for _, pid := range readPIDsFromPatterns(path, c.cgroup.ProcFilePatterns) {
+				job.pids[pid] = true
+			}
+			if mem, ok := readFirstUintFile(path, c.cgroup.MemoryCurrentFiles); ok {
+				job.memoryBytes = float64(mem)
+			}
+			return nil
+		})
+	}
+	for jobID, job := range jobs {
+		if len(job.pids) == 0 && job.memoryBytes < 0 {
+			delete(jobs, jobID)
+		}
+	}
+	return jobs
+}
+
+func pathDepth(root, path string) int {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." {
+		return 0
+	}
+	return len(strings.Split(rel, string(os.PathSeparator)))
+}
+
+func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]*discoveredJob {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	jobs := map[string]*discoveredJob{}
+	for _, e := range entries {
+		select {
+		case <-ctx.Done():
+			return jobs
+		default:
+		}
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		jobID := slurmJobID(pid)
+		if jobID == "" {
+			continue
+		}
+		ensureDiscoveredJob(jobs, jobID).pids[pid] = true
+	}
+	return jobs
+}
+
+func (c *Collector) jobIDFromPath(path string) string {
+	for _, re := range c.jobDirPatterns {
+		matches := re.FindStringSubmatch(path)
+		if len(matches) > 1 {
+			return matches[1]
+		}
+	}
+	return ""
+}
+
+func ensureDiscoveredJob(jobs map[string]*discoveredJob, jobID string) *discoveredJob {
+	job, ok := jobs[jobID]
+	if !ok {
+		job = &discoveredJob{pids: map[int]bool{}, memoryBytes: -1}
+		jobs[jobID] = job
+	}
+	return job
+}
+
+func readPIDsFromPatterns(root string, patterns []string) []int {
+	seen := map[int]bool{}
+	for _, pattern := range patterns {
+		matches, _ := filepath.Glob(filepath.Join(root, pattern))
+		for _, path := range matches {
+			for _, pid := range readPIDFile(path) {
+				seen[pid] = true
+			}
+		}
+	}
+	out := make([]int, 0, len(seen))
+	for pid := range seen {
+		out = append(out, pid)
+	}
+	return out
+}
+
+func readPIDFile(path string) []int {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []int
+	for _, field := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(field)
+		if err == nil && pid > 0 {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func readFirstUintFile(root string, names []string) (uint64, bool) {
+	for _, name := range names {
+		data, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil {
+			continue
+		}
+		value, err := strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
+		if err == nil {
+			return value, true
+		}
+	}
+	return 0, false
 }
 
 func (c *Collector) resolveJobUser(ctx context.Context, jobID, uid string) string {
