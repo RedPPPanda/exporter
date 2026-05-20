@@ -31,6 +31,13 @@ Static Linux build:
 make build-linux
 ```
 
+Prebuilt Linux amd64 binary is tracked under `dist/`:
+
+```bash
+install -m 0755 dist/node-metrics-exporter-linux-amd64 /usr/local/bin/node-metrics-exporter
+sha256sum -c dist/sha256sums.txt
+```
+
 ## Run
 
 ```bash
