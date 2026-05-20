@@ -24,7 +24,7 @@ func New(cfg config.FilesystemConfig) *Collector {
 
 func (c *Collector) Name() string { return "filesystem" }
 
-func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
+func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	mounts, err := readMounts()
 	if err != nil {
 		return nil, err
@@ -38,8 +38,8 @@ func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		seen[m.mountpoint] = true
-		var st syscall.Statfs_t
-		if err := syscall.Statfs(m.mountpoint, &st); err != nil {
+		st, err := statfsWithContext(ctx, m.mountpoint)
+		if err != nil {
 			out = append(out,
 				metrics.Metric{Name: "node_filesystem_mount_present", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 1},
 				metrics.Metric{Name: "node_filesystem_mount_healthy", Labels: map[string]string{"mountpoint": m.mountpoint}, Value: 0},
@@ -78,6 +78,25 @@ func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
 		)
 	}
 	return out, nil
+}
+
+func statfsWithContext(ctx context.Context, mountpoint string) (syscall.Statfs_t, error) {
+	type result struct {
+		stat syscall.Statfs_t
+		err  error
+	}
+	ch := make(chan result, 1)
+	go func() {
+		var st syscall.Statfs_t
+		err := syscall.Statfs(mountpoint, &st)
+		ch <- result{stat: st, err: err}
+	}()
+	select {
+	case <-ctx.Done():
+		return syscall.Statfs_t{}, ctx.Err()
+	case res := <-ch:
+		return res.stat, res.err
+	}
 }
 
 type mount struct {
