@@ -66,6 +66,21 @@ collectors:
       # - path: "/etc/passwd"
       #   sha256: false
 
+  services:
+    enabled: true
+    interval: 30s
+    timeout: 5s
+    names:
+      - gpfs.service
+      - slurmd.service
+      - munge.service
+
+  ib:
+    enabled: true
+    interval: 30s
+    timeout: 5s
+    prefer: "auto" # auto, sysfs, tools, net
+
   nvidia:
     enabled: true
     interval: 10s

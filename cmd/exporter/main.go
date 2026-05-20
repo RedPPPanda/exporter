@@ -16,7 +16,9 @@ import (
 	"node-metrics-exporter/internal/collector/checks"
 	"node-metrics-exporter/internal/collector/filesystem"
 	"node-metrics-exporter/internal/collector/gpu"
+	"node-metrics-exporter/internal/collector/ib"
 	"node-metrics-exporter/internal/collector/ipmi"
+	"node-metrics-exporter/internal/collector/services"
 	"node-metrics-exporter/internal/collector/slurm"
 	"node-metrics-exporter/internal/collector/system"
 	"node-metrics-exporter/internal/collector/users"
@@ -132,6 +134,8 @@ func registerCollectors(r *collector.Runner, cfg config.Config) {
 	add(system.NewNetwork(cfg.Collectors.Network), cfg.Collectors.Network.CollectorConfig)
 	add(filesystem.New(cfg.Collectors.Filesystem), cfg.Collectors.Filesystem.CollectorConfig)
 	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig)
+	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig)
+	add(ib.New(cfg.Collectors.IB), cfg.Collectors.IB.CollectorConfig)
 	add(gpu.NewNVIDIA(cfg.Collectors.NVIDIA), cfg.Collectors.NVIDIA.CollectorConfig)
 	add(ipmi.New(cfg.Collectors.IPMI), cfg.Collectors.IPMI.CollectorConfig)
 	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig)

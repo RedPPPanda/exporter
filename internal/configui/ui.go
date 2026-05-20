@@ -59,11 +59,13 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("4. collectors.network")
 		fmt.Println("5. collectors.filesystem")
 		fmt.Println("6. collectors.checks")
-		fmt.Println("7. collectors.nvidia")
-		fmt.Println("8. collectors.ipmi")
-		fmt.Println("9. collectors.slurm")
-		fmt.Println("10. collectors.users")
-		fmt.Println("11. collectors.gpfs")
+		fmt.Println("7. collectors.services")
+		fmt.Println("8. collectors.ib")
+		fmt.Println("9. collectors.nvidia")
+		fmt.Println("10. collectors.ipmi")
+		fmt.Println("11. collectors.slurm")
+		fmt.Println("12. collectors.users")
+		fmt.Println("13. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -83,14 +85,18 @@ func (ui *UI) mainMenu() error {
 		case "6":
 			ui.editChecks()
 		case "7":
-			ui.editNVIDIA()
+			ui.editServices()
 		case "8":
-			ui.editIPMI()
+			ui.editIB()
 		case "9":
-			ui.editSlurm()
+			ui.editNVIDIA()
 		case "10":
-			ui.editUsers()
+			ui.editIPMI()
 		case "11":
+			ui.editSlurm()
+		case "12":
+			ui.editUsers()
+		case "13":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -107,6 +113,43 @@ func (ui *UI) mainMenu() error {
 			return nil
 		default:
 			ui.message("无效选择")
+		}
+	}
+}
+
+func (ui *UI) editServices() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.services")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. names:", strings.Join(ui.cfg.Collectors.Services.Names, ", "))
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.services", &ui.cfg.Collectors.Services.CollectorConfig)
+		case "2":
+			ui.editStringList("names", &ui.cfg.Collectors.Services.Names)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editIB() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.ib")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. prefer:", ui.cfg.Collectors.IB.Prefer)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.ib", &ui.cfg.Collectors.IB.CollectorConfig)
+		case "2":
+			ui.cfg.Collectors.IB.Prefer = ui.promptDefault("prefer (auto/sysfs/tools/net)", ui.cfg.Collectors.IB.Prefer)
+			ui.dirty = true
+		case "b":
+			return
 		}
 	}
 }

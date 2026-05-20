@@ -56,6 +56,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			}
 		}
 		c.prevCPU, c.haveCPU = cur, true
+		out = append(out, cpuSecondsMetrics(cur)...)
 	}
 
 	if mem, err := readMeminfo(); err == nil {
@@ -65,7 +66,10 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		swapFree := mem["SwapFree"] * 1024
 		out = append(out,
 			metrics.Metric{Name: "node_memory_total_bytes", Value: float64(total)},
+			metrics.Metric{Name: "node_memory_free_bytes", Value: float64(mem["MemFree"] * 1024)},
 			metrics.Metric{Name: "node_memory_available_bytes", Value: float64(available)},
+			metrics.Metric{Name: "node_memory_buffers_bytes", Value: float64(mem["Buffers"] * 1024)},
+			metrics.Metric{Name: "node_memory_cached_bytes", Value: float64(mem["Cached"] * 1024)},
 			metrics.Metric{Name: "node_memory_used_bytes", Value: float64(total - available)},
 			metrics.Metric{Name: "node_memory_usage_ratio", Value: ratio(total-available, total)},
 			metrics.Metric{Name: "node_swap_total_bytes", Value: float64(swapTotal)},
@@ -114,6 +118,39 @@ func readCPU() (cpuStat, error) {
 		return cpuStat{values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]}, nil
 	}
 	return cpuStat{}, scanner.Err()
+}
+
+func cpuSecondsMetrics(c cpuStat) []metrics.Metric {
+	modes := map[string]uint64{
+		"user":    c.user,
+		"nice":    c.nice,
+		"system":  c.system,
+		"idle":    c.idle,
+		"iowait":  c.iowait,
+		"irq":     c.irq,
+		"softirq": c.softirq,
+		"steal":   c.steal,
+	}
+	out := make([]metrics.Metric, 0, len(modes)+1)
+	for mode, value := range modes {
+		out = append(out, metrics.Metric{Name: "node_cpu_seconds_total", Labels: map[string]string{"mode": mode}, Value: float64(value) / 100.0})
+	}
+	out = append(out, metrics.Metric{Name: "node_cpu_online_cores", Value: float64(cpuOnlineCores())})
+	return out
+}
+
+func cpuOnlineCores() int {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return 0
+	}
+	count := 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if strings.HasPrefix(line, "cpu") && len(line) > 3 && line[3] >= '0' && line[3] <= '9' {
+			count++
+		}
+	}
+	return count
 }
 
 func (c cpuStat) total() uint64 {

@@ -59,6 +59,8 @@ type CollectorsConfig struct {
 	Network     NetworkConfig       `yaml:"network"`
 	Filesystem  FilesystemConfig    `yaml:"filesystem"`
 	Checks      ChecksConfig        `yaml:"checks"`
+	Services    ServicesConfig      `yaml:"services"`
+	IB          IBConfig            `yaml:"ib"`
 	NVIDIA      NVIDIAConfig        `yaml:"nvidia"`
 	Accelerator CustomCommandConfig `yaml:"accelerator_custom"`
 	IPMI        IPMIConfig          `yaml:"ipmi"`
@@ -91,6 +93,16 @@ type ChecksConfig struct {
 type FileCheckConfig struct {
 	Path   string `yaml:"path"`
 	SHA256 bool   `yaml:"sha256"`
+}
+
+type ServicesConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Names           []string `yaml:"names"`
+}
+
+type IBConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Prefer          string `yaml:"prefer"`
 }
 
 type NVIDIAConfig struct {
@@ -145,6 +157,8 @@ func Default() Config {
 			Network:     NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},
 			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}},
 			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
+			Services:    ServicesConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
+			IB:          IBConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Prefer: "auto"},
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(10*time.Second, 5*time.Second), Command: "nvidia-smi"},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(60*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor"},

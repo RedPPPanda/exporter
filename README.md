@@ -6,7 +6,7 @@
 
 ## 当前能力
 
-- 独立 collector：系统、网络、文件系统、文件检查、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
+- 独立 collector：系统、网络、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
 - 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
 - Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
 - 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
@@ -208,8 +208,13 @@ system:
 ```text
 node_ext_node_cpu_usage_ratio
 node_ext_node_cpu_iowait_ratio
+node_ext_node_cpu_seconds_total{mode="user"}
+node_ext_node_cpu_online_cores
 node_ext_node_memory_total_bytes
+node_ext_node_memory_free_bytes
 node_ext_node_memory_available_bytes
+node_ext_node_memory_buffers_bytes
+node_ext_node_memory_cached_bytes
 node_ext_node_memory_used_bytes
 node_ext_node_memory_usage_ratio
 node_ext_node_swap_total_bytes
@@ -225,6 +230,8 @@ node_ext_node_processes_zombie
 说明：
 
 - CPU 使用率和 iowait 使用两次 `/proc/stat` 采样差值计算。
+- `node_cpu_seconds_total` 是 `/proc/stat` 聚合 CPU 原始 counter，适合在 Prometheus 里用 `rate()` 自行计算。
+- `node_cpu_online_cores` 是 `/proc/stat` 中在线 CPU 核数。
 - zombie 只保留节点总数，不输出 UID 或用户名维度。
 - 用户长期未登录状态不在计算节点判断，后续应从 LDAP、登录节点或 Slurm accounting 侧做。
 
@@ -371,6 +378,77 @@ node_ext_check_file_changed{path="/etc/slurm/slurm.conf"}
 - 首次采集 `changed=0`。
 - 后续采集时，文件大小、mtime 或 SHA256 指纹变化，则 `changed=1`。
 - `sha256=true` 会读取整个文件，更准确，但不建议用于大文件或频繁变化文件。
+
+## services collector
+
+配置：
+
+```yaml
+services:
+  enabled: true
+  interval: 30s
+  timeout: 5s
+  names:
+    - gpfs.service
+    - slurmd.service
+    - munge.service
+```
+
+参数：
+
+- `names`：要检查的 systemd unit 名称。
+
+数据来源：
+
+- `systemctl is-active <unit>`
+
+采集内容：
+
+```text
+node_ext_service_up{service="slurmd",state="active"} 1
+node_ext_service_info{service="slurmd",unit="slurmd.service"} 1
+```
+
+说明：
+
+- `service_up=1` 表示 unit 当前是 `active`。
+- `state` 保留 systemd 返回的原始状态，例如 `active`、`inactive`、`failed`、`unknown`。
+
+## ib collector
+
+配置：
+
+```yaml
+ib:
+  enabled: true
+  interval: 30s
+  timeout: 5s
+  prefer: "auto"
+```
+
+参数：
+
+- `prefer`：IB 状态来源优先级，可选 `auto`、`sysfs`、`tools`、`net`。
+
+采集来源：
+
+- `sysfs`：读取 `/sys/class/infiniband`。
+- `tools`：调用 `ibstat`。
+- `net`：读取 `/sys/class/net`，识别 type 为 `32` 的 InfiniBand 网卡。
+- `auto`：按 `sysfs -> tools -> net` 顺序尝试。
+
+采集内容：
+
+```text
+node_ext_ib_port_up{hca="mlx5_0",port="1",netdev="ib0"} 1
+node_ext_ib_port_info{hca="mlx5_0",port="1",netdev="ib0",state="ACTIVE",phys_state="LinkUp",rate="100 Gb/sec"} 1
+node_ext_ib_source{source="sysfs"} 1
+```
+
+说明：
+
+- `ib_port_up=1` 表示端口处于 ACTIVE/UP 状态。
+- `ib_source` 表示本次采集使用的数据来源。
 
 ## nvidia collector
 
