@@ -23,6 +23,75 @@ collectors:
       - "^veth.*"
       - "^br-.*"
 
+  diskstats:
+    enabled: true
+    interval: 30s
+    timeout: 3s
+    include_devices: []
+    exclude_devices:
+      - "^loop.*"
+      - "^ram.*"
+      - "^dm-.*"
+
+  pressure:
+    enabled: true
+    interval: 30s
+    timeout: 3s
+    resources:
+      - cpu
+      - memory
+      - io
+
+  vmstat:
+    enabled: true
+    interval: 30s
+    timeout: 3s
+    fields:
+      - pgmajfault
+      - pswpin
+      - pswpout
+      - oom_kill
+      - allocstall_normal
+      - pgscan_kswapd
+      - pgsteal_kswapd
+
+  sockstat:
+    enabled: true
+    interval: 30s
+    timeout: 3s
+
+  ethtool:
+    enabled: true
+    interval: 60s
+    timeout: 5s
+    command: "ethtool"
+    exclude_interfaces:
+      - "^lo$"
+      - "^docker.*"
+      - "^veth.*"
+      - "^br-.*"
+    collect_stats: false
+    include_stats: []
+
+  netstat:
+    enabled: true
+    interval: 30s
+    timeout: 3s
+    fields:
+      - Tcp_RetransSegs
+      - Tcp_InSegs
+      - Tcp_OutSegs
+      - Tcp_CurrEstab
+      - Ip_InDiscards
+      - Ip_OutDiscards
+
+  textfile:
+    enabled: false
+    interval: 60s
+    timeout: 5s
+    directories:
+      - /var/lib/node_exporter/textfile_collector
+
   filesystem:
     enabled: true
     interval: 30s

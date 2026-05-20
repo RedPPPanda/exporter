@@ -57,15 +57,22 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("2. metrics")
 		fmt.Println("3. collectors.system")
 		fmt.Println("4. collectors.network")
-		fmt.Println("5. collectors.filesystem")
-		fmt.Println("6. collectors.checks")
-		fmt.Println("7. collectors.services")
-		fmt.Println("8. collectors.ib")
-		fmt.Println("9. collectors.nvidia")
-		fmt.Println("10. collectors.ipmi")
-		fmt.Println("11. collectors.slurm")
-		fmt.Println("12. collectors.users")
-		fmt.Println("13. collectors.gpfs")
+		fmt.Println("5. collectors.diskstats")
+		fmt.Println("6. collectors.pressure")
+		fmt.Println("7. collectors.vmstat")
+		fmt.Println("8. collectors.sockstat")
+		fmt.Println("9. collectors.ethtool")
+		fmt.Println("10. collectors.netstat")
+		fmt.Println("11. collectors.textfile")
+		fmt.Println("12. collectors.filesystem")
+		fmt.Println("13. collectors.checks")
+		fmt.Println("14. collectors.services")
+		fmt.Println("15. collectors.ib")
+		fmt.Println("16. collectors.nvidia")
+		fmt.Println("17. collectors.ipmi")
+		fmt.Println("18. collectors.slurm")
+		fmt.Println("19. collectors.users")
+		fmt.Println("20. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -81,22 +88,36 @@ func (ui *UI) mainMenu() error {
 		case "4":
 			ui.editNetwork()
 		case "5":
-			ui.editFilesystem()
+			ui.editDiskstats()
 		case "6":
-			ui.editChecks()
+			ui.editPressure()
 		case "7":
-			ui.editServices()
+			ui.editVMStat()
 		case "8":
-			ui.editIB()
+			ui.editCollector("collectors.sockstat", &ui.cfg.Collectors.Sockstat)
 		case "9":
-			ui.editNVIDIA()
+			ui.editEthtool()
 		case "10":
-			ui.editIPMI()
+			ui.editNetstat()
 		case "11":
-			ui.editSlurm()
+			ui.editTextfile()
 		case "12":
-			ui.editUsers()
+			ui.editFilesystem()
 		case "13":
+			ui.editChecks()
+		case "14":
+			ui.editServices()
+		case "15":
+			ui.editIB()
+		case "16":
+			ui.editNVIDIA()
+		case "17":
+			ui.editIPMI()
+		case "18":
+			ui.editSlurm()
+		case "19":
+			ui.editUsers()
+		case "20":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -218,6 +239,129 @@ func (ui *UI) editNetwork() {
 			ui.editCollector("collectors.network", &ui.cfg.Collectors.Network.CollectorConfig)
 		case "2":
 			ui.editStringList("exclude_interfaces", &ui.cfg.Collectors.Network.ExcludeInterfaces)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editDiskstats() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.diskstats")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. include_devices")
+		fmt.Println("3. exclude_devices")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.diskstats", &ui.cfg.Collectors.Diskstats.CollectorConfig)
+		case "2":
+			ui.editStringList("include_devices", &ui.cfg.Collectors.Diskstats.IncludeDevices)
+		case "3":
+			ui.editStringList("exclude_devices", &ui.cfg.Collectors.Diskstats.ExcludeDevices)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editPressure() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.pressure")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. resources")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.pressure", &ui.cfg.Collectors.Pressure.CollectorConfig)
+		case "2":
+			ui.editStringList("resources", &ui.cfg.Collectors.Pressure.Resources)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editVMStat() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.vmstat")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. fields")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.vmstat", &ui.cfg.Collectors.VMStat.CollectorConfig)
+		case "2":
+			ui.editStringList("fields", &ui.cfg.Collectors.VMStat.Fields)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editEthtool() {
+	for {
+		ui.clear()
+		e := &ui.cfg.Collectors.Ethtool
+		fmt.Println("collectors.ethtool")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. command:", e.Command)
+		fmt.Println("3. exclude_interfaces")
+		fmt.Println("4. collect_stats:", e.CollectStats)
+		fmt.Println("5. include_stats")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.ethtool", &e.CollectorConfig)
+		case "2":
+			e.Command = ui.promptDefault("command", e.Command)
+			ui.dirty = true
+		case "3":
+			ui.editStringList("exclude_interfaces", &e.ExcludeInterfaces)
+		case "4":
+			e.CollectStats = ui.promptBool("collect_stats", e.CollectStats)
+			ui.dirty = true
+		case "5":
+			ui.editStringList("include_stats", &e.IncludeStats)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editNetstat() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.netstat")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. fields")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.netstat", &ui.cfg.Collectors.Netstat.CollectorConfig)
+		case "2":
+			ui.editStringList("fields", &ui.cfg.Collectors.Netstat.Fields)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editTextfile() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.textfile")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. directories")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.textfile", &ui.cfg.Collectors.Textfile.CollectorConfig)
+		case "2":
+			ui.editStringList("directories", &ui.cfg.Collectors.Textfile.Directories)
 		case "b":
 			return
 		}

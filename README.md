@@ -6,7 +6,7 @@
 
 ## 当前能力
 
-- 独立 collector：系统、网络、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
+- 独立 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
 - 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
 - Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
 - 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
@@ -277,6 +277,217 @@ node_ext_node_network_transmit_dropped_total{device="ib0"}
 - `*_total` 是系统累计计数。
 - `*_per_second` 是 exporter 两次采集之间的差值速率。
 - 当前是网卡级统计，不是进程级或作业级网络统计。
+
+## node_exporter 精简子集
+
+这些 collector 用来替代 node_exporter 中最常用、低维度、低压力的部分，默认只采白名单或少量关键指标。
+
+### diskstats collector
+
+配置：
+
+```yaml
+diskstats:
+  enabled: true
+  interval: 30s
+  timeout: 3s
+  include_devices: []
+  exclude_devices:
+    - "^loop.*"
+    - "^ram.*"
+    - "^dm-.*"
+```
+
+来源：
+
+- `/proc/diskstats`
+
+指标：
+
+```text
+node_ext_node_disk_reads_completed_total{device="nvme0n1"}
+node_ext_node_disk_writes_completed_total{device="nvme0n1"}
+node_ext_node_disk_read_bytes_total{device="nvme0n1"}
+node_ext_node_disk_written_bytes_total{device="nvme0n1"}
+node_ext_node_disk_read_time_seconds_total{device="nvme0n1"}
+node_ext_node_disk_write_time_seconds_total{device="nvme0n1"}
+node_ext_node_disk_io_now{device="nvme0n1"}
+node_ext_node_disk_io_time_seconds_total{device="nvme0n1"}
+node_ext_node_disk_weighted_io_time_seconds_total{device="nvme0n1"}
+```
+
+### pressure collector
+
+配置：
+
+```yaml
+pressure:
+  enabled: true
+  interval: 30s
+  timeout: 3s
+  resources:
+    - cpu
+    - memory
+    - io
+```
+
+来源：
+
+- `/proc/pressure/cpu`
+- `/proc/pressure/memory`
+- `/proc/pressure/io`
+
+指标：
+
+```text
+node_ext_node_pressure_avg10{resource="cpu",type="some"}
+node_ext_node_pressure_avg60{resource="memory",type="full"}
+node_ext_node_pressure_avg300{resource="io",type="some"}
+node_ext_node_pressure_total_seconds{resource="io",type="full"}
+```
+
+### vmstat collector
+
+配置：
+
+```yaml
+vmstat:
+  enabled: true
+  interval: 30s
+  timeout: 3s
+  fields:
+    - pgmajfault
+    - pswpin
+    - pswpout
+    - oom_kill
+    - allocstall_normal
+    - pgscan_kswapd
+    - pgsteal_kswapd
+```
+
+来源：
+
+- `/proc/vmstat`
+
+指标名格式：
+
+```text
+node_ext_node_vmstat_pgmajfault
+node_ext_node_vmstat_oom_kill
+```
+
+### sockstat collector
+
+配置：
+
+```yaml
+sockstat:
+  enabled: true
+  interval: 30s
+  timeout: 3s
+```
+
+来源：
+
+- `/proc/net/sockstat`
+- `/proc/net/sockstat6`
+
+指标：
+
+```text
+node_ext_node_sockstat_sockets{ip_version="4",protocol="tcp",type="inuse"}
+node_ext_node_sockstat_sockets{ip_version="4",protocol="tcp",type="tw"}
+```
+
+### ethtool collector
+
+配置：
+
+```yaml
+ethtool:
+  enabled: true
+  interval: 60s
+  timeout: 5s
+  command: "ethtool"
+  exclude_interfaces:
+    - "^lo$"
+    - "^docker.*"
+    - "^veth.*"
+    - "^br-.*"
+  collect_stats: false
+  include_stats: []
+```
+
+来源：
+
+- `/sys/class/net/<iface>/speed`
+- `/sys/class/net/<iface>/duplex`
+- `/sys/class/net/<iface>/operstate`
+- `/sys/class/net/<iface>/carrier`
+- `/sys/class/net/<iface>/mtu`
+- 可选 `ethtool -S <iface>`，但只采 `include_stats` 白名单
+
+指标：
+
+```text
+node_ext_node_net_up{device="eth0"}
+node_ext_node_net_carrier{device="eth0"}
+node_ext_node_net_speed_bytes_per_second{device="eth0"}
+node_ext_node_net_mtu_bytes{device="eth0"}
+node_ext_node_net_info{device="eth0",driver="mlx5_core",duplex="full"}
+node_ext_node_ethtool_stat{device="eth0",stat="rx_crc_errors"}
+```
+
+### netstat collector
+
+配置：
+
+```yaml
+netstat:
+  enabled: true
+  interval: 30s
+  timeout: 3s
+  fields:
+    - Tcp_RetransSegs
+    - Tcp_InSegs
+    - Tcp_OutSegs
+    - Tcp_CurrEstab
+    - Ip_InDiscards
+    - Ip_OutDiscards
+```
+
+来源：
+
+- `/proc/net/snmp`
+- `/proc/net/netstat`
+
+指标名格式：
+
+```text
+node_ext_node_netstat_tcp_retranssegs
+node_ext_node_netstat_tcp_currestab
+```
+
+### textfile collector
+
+配置：
+
+```yaml
+textfile:
+  enabled: false
+  interval: 60s
+  timeout: 5s
+  directories:
+    - /var/lib/node_exporter/textfile_collector
+```
+
+说明：
+
+- 读取目录下的 `*.prom`。
+- 忽略 `# HELP`、`# TYPE` 等注释行。
+- 支持普通 sample 行并合并到 exporter 输出。
+- 同时输出每个文件的 mtime、size 和读取成功状态。
+- 默认关闭，避免把不可控的 textfile 指标重新引入。
 
 ## filesystem collector
 

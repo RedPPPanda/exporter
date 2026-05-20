@@ -57,6 +57,13 @@ type CollectorConfig struct {
 type CollectorsConfig struct {
 	System      SystemConfig        `yaml:"system"`
 	Network     NetworkConfig       `yaml:"network"`
+	Diskstats   DiskstatsConfig     `yaml:"diskstats"`
+	Pressure    PressureConfig      `yaml:"pressure"`
+	VMStat      VMStatConfig        `yaml:"vmstat"`
+	Sockstat    CollectorConfig     `yaml:"sockstat"`
+	Ethtool     EthtoolConfig       `yaml:"ethtool"`
+	Netstat     NetstatConfig       `yaml:"netstat"`
+	Textfile    TextfileConfig      `yaml:"textfile"`
 	Filesystem  FilesystemConfig    `yaml:"filesystem"`
 	Checks      ChecksConfig        `yaml:"checks"`
 	Services    ServicesConfig      `yaml:"services"`
@@ -76,6 +83,40 @@ type SystemConfig struct {
 type NetworkConfig struct {
 	CollectorConfig   `yaml:",inline"`
 	ExcludeInterfaces []string `yaml:"exclude_interfaces"`
+}
+
+type DiskstatsConfig struct {
+	CollectorConfig `yaml:",inline"`
+	IncludeDevices  []string `yaml:"include_devices"`
+	ExcludeDevices  []string `yaml:"exclude_devices"`
+}
+
+type PressureConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Resources       []string `yaml:"resources"`
+}
+
+type VMStatConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Fields          []string `yaml:"fields"`
+}
+
+type EthtoolConfig struct {
+	CollectorConfig   `yaml:",inline"`
+	ExcludeInterfaces []string `yaml:"exclude_interfaces"`
+	CollectStats      bool     `yaml:"collect_stats"`
+	IncludeStats      []string `yaml:"include_stats"`
+	Command           string   `yaml:"command"`
+}
+
+type NetstatConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Fields          []string `yaml:"fields"`
+}
+
+type TextfileConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Directories     []string `yaml:"directories"`
 }
 
 type FilesystemConfig struct {
@@ -159,6 +200,13 @@ func Default() Config {
 		Collectors: CollectorsConfig{
 			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
 			Network:     NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},
+			Diskstats:   DiskstatsConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), ExcludeDevices: []string{"^loop.*", "^ram.*", "^dm-.*"}},
+			Pressure:    PressureConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Resources: []string{"cpu", "memory", "io"}},
+			VMStat:      VMStatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"pgmajfault", "pswpin", "pswpout", "oom_kill", "allocstall_normal", "pgscan_kswapd", "pgsteal_kswapd"}},
+			Sockstat:    enabled(30*time.Second, 3*time.Second),
+			Ethtool:     EthtoolConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}, Command: "ethtool"},
+			Netstat:     NetstatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"Tcp_RetransSegs", "Tcp_InSegs", "Tcp_OutSegs", "Tcp_CurrEstab", "Ip_InDiscards", "Ip_OutDiscards"}},
+			Textfile:    TextfileConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, Directories: []string{"/var/lib/node_exporter/textfile_collector"}},
 			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}},
 			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
 			Services:    ServicesConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
