@@ -1,72 +1,83 @@
 # Node Metrics Exporter
 
-Per-node Prometheus exporter for Rocky Linux and Ubuntu nodes. It focuses on basic data collection and keeps aggregation, ranking, alerting, and trend analysis outside the exporter.
+面向 Rocky Linux / Ubuntu 计算节点的 Prometheus exporter。设计目标是“每个节点部署一个 exporter，只做基础数据采集”，不在 exporter 内做 TOP、趋势、汇总分析或告警判断。
 
-Default metric prefix is `node_ext`; change `metrics.prefix` in `configs/exporter.yaml` if it conflicts with existing metrics.
+默认指标前缀是 `node_ext`，可以通过 `configs/exporter.yaml` 里的 `metrics.prefix` 修改，避免和已有 `hpc_*` 等指标命名冲突。
 
-## Collectors
+## 当前能力
 
-- `system`: CPU, iowait, memory, swap, load, uptime, process count, zombie process count.
-- `network`: per-interface counters and byte rates.
-- `filesystem`: mounted filesystem capacity, inode usage, readonly state.
-- `checks`: optional file checks for existence, mtime, size, and change detection.
-- `nvidia`: NVIDIA GPU metrics from `nvidia-smi`.
-- `ipmi`: hardware sensors from `ipmitool sensor` or another configured mode.
-- `slurm`: current node state from `scontrol show node`, running job count from `squeue`, and optional local Slurm job process metrics from `/proc`.
-- `users`: aggregate login session count. User-level inactive account detection is intentionally not collected on compute nodes.
-- `gpfs`: reserved in config for future implementation.
+- 独立 collector：系统、网络、文件系统、文件检查、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
+- 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
+- Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
+- 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
+- 支持前台运行，也支持一次性采集并打印所有 metrics。
 
-Each collector runs on its own interval and timeout. `/metrics` returns the latest cached values, so slow or failed collectors do not block Prometheus scrapes.
+## 构建
 
-## Build
+本机构建：
 
 ```bash
 make build
 ```
 
-The binary is written to `bin/node-metrics-exporter`.
+生成：
 
-Static Linux build:
+```text
+bin/node-metrics-exporter
+```
+
+Linux amd64 静态二进制：
 
 ```bash
 make build-linux
 ```
 
-Prebuilt Linux amd64 binary is tracked under `dist/`:
+仓库里也跟随提交了预编译版本：
+
+```text
+dist/node-metrics-exporter-linux-amd64
+dist/sha256sums.txt
+```
+
+校验：
 
 ```bash
-install -m 0755 dist/node-metrics-exporter-linux-amd64 /usr/local/bin/node-metrics-exporter
 sha256sum -c dist/sha256sums.txt
 ```
 
-## Run
+## 运行
+
+前台运行 HTTP exporter：
 
 ```bash
-./bin/node-metrics-exporter --config configs/exporter.yaml
+./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml
 ```
 
-Run one collection cycle, print all metrics to stdout, and exit:
+不指定配置文件时，默认尝试读取：
+
+```text
+configs/exporter.yaml
+```
+
+如果该文件不存在，会使用程序内置默认配置启动。
+
+一次性采集并打印所有指标，然后退出：
 
 ```bash
-./bin/node-metrics-exporter --config configs/exporter.yaml --print-metrics
+./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml --print-metrics
 ```
 
-Metrics endpoint:
+接口：
 
 ```text
 http://localhost:9108/metrics
-```
-
-Health endpoint:
-
-```text
 http://localhost:9108/healthz
 ```
 
-## Install with systemd
+## systemd 安装
 
 ```bash
-sudo install -m 0755 bin/node-metrics-exporter /usr/local/bin/node-metrics-exporter
+sudo install -m 0755 dist/node-metrics-exporter-linux-amd64 /usr/local/bin/node-metrics-exporter
 sudo mkdir -p /etc/node-metrics-exporter
 sudo install -m 0644 configs/exporter.yaml /etc/node-metrics-exporter/exporter.yaml
 sudo install -m 0644 packaging/systemd/node-metrics-exporter.service /etc/systemd/system/node-metrics-exporter.service
@@ -74,7 +85,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now node-metrics-exporter
 ```
 
-## Prometheus
+## Prometheus 示例
 
 ```yaml
 - job_name: node-metrics-exporter
@@ -84,10 +95,536 @@ sudo systemctl enable --now node-metrics-exporter
         - node02:9108
 ```
 
-## Notes
+## 配置总览
 
-- `nvidia` collector requires `nvidia-smi`.
-- `ipmi` collector requires `ipmitool` and sufficient permissions.
-- `slurm` collector requires `scontrol` and `squeue` on each node.
-- Per-process Slurm metrics identify processes through `SLURM_JOB_ID` or `SLURM_JOBID` in `/proc/<pid>/environ`.
-- Per-process network bandwidth is not available from procfs; use cgroup/eBPF integration for that in a later version.
+完整配置文件在：
+
+```text
+configs/exporter.yaml
+```
+
+### server
+
+```yaml
+server:
+  listen: ":9108"
+  metrics_path: "/metrics"
+```
+
+- `listen`：HTTP 监听地址。默认 `:9108`。
+- `metrics_path`：Prometheus 抓取路径。默认 `/metrics`。
+
+### metrics
+
+```yaml
+metrics:
+  prefix: "node_ext"
+```
+
+- `prefix`：所有指标名前缀。最终格式为 `<prefix>_<metric_name>`。
+
+例如：
+
+```text
+node_ext_node_cpu_usage_ratio
+```
+
+## collector 通用参数
+
+每个 collector 都支持：
+
+```yaml
+enabled: true
+interval: 10s
+timeout: 3s
+```
+
+- `enabled`：是否启用该 collector。
+- `interval`：后台采集间隔。
+- `timeout`：单次采集超时时间。
+
+每个 collector 都会输出自身健康状态：
+
+```text
+node_ext_exporter_collector_up{collector="system"} 1
+node_ext_exporter_collector_duration_seconds{collector="system"} 0.01
+node_ext_exporter_collector_last_run_timestamp{collector="system"} 1710000000
+node_ext_exporter_collector_errors_total{collector="system"} 0
+```
+
+含义：
+
+- `up`：该 collector 最近一次采集是否成功，成功为 `1`，失败为 `0`。
+- `duration_seconds`：最近一次采集耗时。
+- `last_run_timestamp`：最近一次采集时间。
+- `errors_total`：该 collector 累计失败次数。
+
+## system collector
+
+配置：
+
+```yaml
+system:
+  enabled: true
+  interval: 10s
+  timeout: 3s
+```
+
+数据来源：
+
+- `/proc/stat`
+- `/proc/meminfo`
+- `/proc/loadavg`
+- `/proc/uptime`
+- `/proc/<pid>/status`
+
+采集内容：
+
+```text
+node_ext_node_cpu_usage_ratio
+node_ext_node_cpu_iowait_ratio
+node_ext_node_memory_total_bytes
+node_ext_node_memory_available_bytes
+node_ext_node_memory_used_bytes
+node_ext_node_memory_usage_ratio
+node_ext_node_swap_total_bytes
+node_ext_node_swap_used_bytes
+node_ext_node_load1
+node_ext_node_load5
+node_ext_node_load15
+node_ext_node_uptime_seconds
+node_ext_node_processes_total
+node_ext_node_processes_zombie
+```
+
+说明：
+
+- CPU 使用率和 iowait 使用两次 `/proc/stat` 采样差值计算。
+- zombie 只保留节点总数，不输出 UID 或用户名维度。
+- 用户长期未登录状态不在计算节点判断，后续应从 LDAP、登录节点或 Slurm accounting 侧做。
+
+## network collector
+
+配置：
+
+```yaml
+network:
+  enabled: true
+  interval: 10s
+  timeout: 3s
+  exclude_interfaces:
+    - "^lo$"
+    - "^docker.*"
+    - "^veth.*"
+    - "^br-.*"
+```
+
+参数：
+
+- `exclude_interfaces`：正则列表，匹配到的网卡不采集。
+
+数据来源：
+
+- `/proc/net/dev`
+
+采集内容：
+
+```text
+node_ext_node_network_receive_bytes_total{device="ib0"}
+node_ext_node_network_transmit_bytes_total{device="ib0"}
+node_ext_node_network_receive_bytes_per_second{device="ib0"}
+node_ext_node_network_transmit_bytes_per_second{device="ib0"}
+node_ext_node_network_receive_errors_total{device="ib0"}
+node_ext_node_network_transmit_errors_total{device="ib0"}
+node_ext_node_network_receive_dropped_total{device="ib0"}
+node_ext_node_network_transmit_dropped_total{device="ib0"}
+```
+
+说明：
+
+- `*_total` 是系统累计计数。
+- `*_per_second` 是 exporter 两次采集之间的差值速率。
+- 当前是网卡级统计，不是进程级或作业级网络统计。
+
+## filesystem collector
+
+配置：
+
+```yaml
+filesystem:
+  enabled: true
+  interval: 30s
+  timeout: 5s
+  exclude_fstypes:
+    - tmpfs
+    - devtmpfs
+    - proc
+    - sysfs
+    - cgroup
+    - cgroup2
+    - overlay
+    - rpc_pipefs
+  exclude_mountpoints:
+    - "^/run"
+    - "^/var/lib/docker"
+    - "^/sys/fs/cgroup"
+  expected_mountpoints:
+    - /home
+    - /opt
+```
+
+参数：
+
+- `exclude_fstypes`：排除指定文件系统类型。
+- `exclude_mountpoints`：排除指定挂载点，按正则匹配。
+- `expected_mountpoints`：期望存在的关键挂载点。挂载消失时会明确输出 `present=0` 和 `healthy=0`。
+
+数据来源：
+
+- `/proc/self/mounts`
+- `statfs`
+
+采集内容：
+
+```text
+node_ext_node_filesystem_mount_present{mountpoint="/home"}
+node_ext_node_filesystem_mount_healthy{mountpoint="/home"}
+node_ext_node_filesystem_size_bytes{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_free_bytes{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_avail_bytes{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_usage_ratio{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_files_total{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_files_free{device="in-fs",fstype="gpfs",mountpoint="/home"}
+node_ext_node_filesystem_readonly{device="in-fs",fstype="gpfs",mountpoint="/home"}
+```
+
+健康逻辑：
+
+- `mount_present=1`：当前 mount 表里能看到该挂载点。
+- `mount_present=0`：配置在 `expected_mountpoints` 中，但当前 mount 表里不存在。
+- `mount_healthy=1`：该挂载点 `statfs` 成功。
+- `mount_healthy=0`：挂载点缺失，或 `statfs` 失败。
+
+注意：
+
+- `statfs` 受 collector `timeout` 控制，异常挂载不会无限卡住 exporter。
+- 当前 GPFS 只按普通文件系统看容量和挂载健康；GPFS 自身健康、NSD、waiters、quorum 后续需要专门 collector。
+
+## checks collector
+
+配置：
+
+```yaml
+checks:
+  enabled: false
+  interval: 60s
+  timeout: 5s
+  files:
+    - path: "/etc/passwd"
+      sha256: false
+    - path: "/etc/slurm/slurm.conf"
+      sha256: true
+```
+
+参数：
+
+- `files`：要检查的文件列表。
+- `path`：文件路径。
+- `sha256`：是否计算文件 SHA256。
+
+采集内容：
+
+```text
+node_ext_check_file_exists{path="/etc/slurm/slurm.conf"}
+node_ext_check_file_size_bytes{path="/etc/slurm/slurm.conf"}
+node_ext_check_file_mtime_timestamp{path="/etc/slurm/slurm.conf"}
+node_ext_check_file_changed{path="/etc/slurm/slurm.conf"}
+```
+
+变化检测逻辑：
+
+- 首次采集 `changed=0`。
+- 后续采集时，文件大小、mtime 或 SHA256 指纹变化，则 `changed=1`。
+- `sha256=true` 会读取整个文件，更准确，但不建议用于大文件或频繁变化文件。
+
+## nvidia collector
+
+配置：
+
+```yaml
+nvidia:
+  enabled: true
+  interval: 10s
+  timeout: 5s
+  command: "nvidia-smi"
+```
+
+参数：
+
+- `command`：`nvidia-smi` 路径。默认从 `PATH` 查找。
+
+执行命令：
+
+```bash
+nvidia-smi \
+  --query-gpu=index,uuid,name,utilization.gpu,memory.total,memory.used,temperature.gpu,power.draw,fan.speed \
+  --format=csv,noheader,nounits
+```
+
+采集内容：
+
+```text
+node_ext_gpu_info{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_utilization_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_memory_total_bytes{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_memory_used_bytes{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_temperature_celsius{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_power_watts{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+node_ext_gpu_fan_speed_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
+```
+
+说明：
+
+- GPU 利用率和风扇转速输出为 ratio，例如 `80%` 输出 `0.8`。
+- 显存从 MiB 转为 bytes。
+- 没有 `nvidia-smi` 时只会导致该 collector `up=0`。
+
+## accelerator_custom
+
+配置：
+
+```yaml
+accelerator_custom:
+  enabled: false
+  interval: 30s
+  timeout: 5s
+  command: ""
+  parser: "reserved"
+  labels: {}
+```
+
+说明：
+
+- 这是非 NVIDIA 加速卡预留项。
+- 当前还没有实际 parser。
+- 后续拿到具体设备命令和输出格式后再实现。
+
+## ipmi collector
+
+配置：
+
+```yaml
+ipmi:
+  enabled: true
+  interval: 60s
+  timeout: 15s
+  command: "ipmitool"
+  mode: "sensor"
+```
+
+参数：
+
+- `command`：`ipmitool` 路径。
+- `mode`：传给 `ipmitool` 的子命令，默认 `sensor`。
+
+默认执行：
+
+```bash
+ipmitool sensor
+```
+
+采集内容：
+
+```text
+node_ext_ipmi_temperature_celsius{name="Inlet Temp",unit="degrees C"}
+node_ext_ipmi_voltage_volts{name="CPU1 VCore",unit="Volts"}
+node_ext_ipmi_fan_speed_rpm{name="FAN1 F Speed",unit="RPM"}
+node_ext_ipmi_power_watts{name="Power",unit="Watts"}
+node_ext_ipmi_sensor_value{name="CPU1 DTS",unit="unspecified"}
+```
+
+分类逻辑：
+
+- unit/name 包含 `degrees C` 或 `temp`，归类为温度。
+- unit/name 包含 `Volts`，归类为电压。
+- unit/name 包含 `RPM` 或 `fan`，归类为风扇。
+- unit/name 包含 `Watts` 或 `power`，归类为功率。
+- 其他数值型 sensor 输出为 `ipmi_sensor_value`。
+
+## slurm collector
+
+配置：
+
+```yaml
+slurm:
+  enabled: true
+  interval: 30s
+  timeout: 10s
+  scontrol: "scontrol"
+  squeue: "squeue"
+  node_name: ""
+  collect_processes: true
+```
+
+参数：
+
+- `scontrol`：`scontrol` 命令路径。
+- `squeue`：`squeue` 命令路径。
+- `node_name`：Slurm 节点名。为空时使用系统 hostname。
+- `collect_processes`：是否采集本节点 Slurm 作业进程级指标。
+
+节点状态来源：
+
+```bash
+scontrol show node <node>
+```
+
+运行作业数来源：
+
+```bash
+squeue -h -w <node> -t RUNNING -o %i
+```
+
+节点级指标：
+
+```text
+node_ext_slurm_node_info{node="gnode01"}
+node_ext_slurm_node_state{node="gnode01",state="idle"}
+node_ext_slurm_node_cpus_total{node="gnode01"}
+node_ext_slurm_node_cpus_allocated{node="gnode01"}
+node_ext_slurm_node_memory_total_megabytes{node="gnode01"}
+node_ext_slurm_node_memory_allocated_megabytes{node="gnode01"}
+node_ext_slurm_node_gres_info{node="gnode01",gres="gpu:v100:2"}
+node_ext_slurm_node_jobs_running{node="gnode01"}
+```
+
+进程级指标来源：
+
+- `/proc/<pid>/environ`
+- `/proc/<pid>/stat`
+- `/proc/<pid>/io`
+- `/proc/<pid>/comm`
+
+识别逻辑：
+
+- 遍历 `/proc/<pid>`。
+- 从 `/proc/<pid>/environ` 查找 `SLURM_JOB_ID` 或 `SLURM_JOBID`。
+- 找到后认为该进程属于对应 Slurm job。
+
+进程级指标：
+
+```text
+node_ext_slurm_job_processes{job_id="12345"}
+node_ext_slurm_job_process_info{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_seconds_total{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_read_bytes_total{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_write_bytes_total{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
+```
+
+说明：
+
+- CPU total 来自进程累计 CPU 时间。
+- CPU usage ratio 需要至少两次采集后才会出现。
+- RSS 来自 `/proc/<pid>/stat`。
+- IO 来自 `/proc/<pid>/io` 的 `read_bytes` 和 `write_bytes`。
+
+### 关于 Slurm cgroup 和进程级网络带宽
+
+Slurm 通常会使用 cgroup 管理 job 或 step 的 CPU、内存、设备等资源，但这不等于 Linux cgroup 自动提供“每个进程或每个 job 的网络收发字节数”。
+
+当前版本不能直接输出作业进程级网络带宽，原因是：
+
+- `/proc/<pid>/net/dev` 在常见配置下看到的是进程所在 network namespace 的网卡计数，不是该进程自己的网络计数。
+- cgroup v1/v2 的 CPU、memory、io 有较明确的统计接口，但网络流量不是通用 cgroup 核心控制器提供的 per-cgroup byte counter。
+- Slurm 的 cgroup 插件能限制/归组资源，但通常不会直接暴露 job 网络字节计数。
+
+后续可选方案：
+
+- eBPF：按 cgroup id、pid、socket 或 task 统计收发字节，准确性最好，但需要内核能力和权限。
+- nftables/iptables owner 或 cgroup match：可做部分统计，但规则复杂，且对高性能网络、RDMA、容器场景有局限。
+- Slurm cgroup 路径聚合：如果节点统一使用 cgroup v2，并能稳定定位 job/step cgroup，可以先补 CPU/memory/io 的 cgroup 级统计；网络仍需要额外机制。
+- 采网卡级带宽 + 作业进程资源：当前版本已经能给节点网卡级网络和作业进程 CPU/内存/IO，网络归因后续单独做。
+
+因此 README 中的 `node_ext_slurm_job_process_network_metrics_supported{method="procfs"} 0` 是明确告诉使用方：当前 procfs 方案不支持进程级网络带宽。
+
+## users collector
+
+配置：
+
+```yaml
+users:
+  enabled: true
+  interval: 300s
+  timeout: 10s
+  collect_login_sessions: true
+  collect_zombie_processes: false
+```
+
+参数：
+
+- `collect_login_sessions`：是否统计当前节点登录 session 总数。
+- `collect_zombie_processes`：是否额外通过 `ps` 统计 zombie 总数。默认关闭，因为 system collector 已经有 `node_processes_zombie`。
+
+数据来源：
+
+- `who`
+- 可选 `ps -eo user=,stat=`
+
+采集内容：
+
+```text
+node_ext_user_login_sessions_total
+node_ext_user_zombie_processes_total
+```
+
+说明：
+
+- 不输出用户名 label。
+- 不做长期未登录用户判断。
+- LDAP/SSSD 集群里的用户状态应从 LDAP、登录节点审计日志或 Slurm accounting 侧统一判断。
+
+## gpfs collector
+
+配置：
+
+```yaml
+gpfs:
+  enabled: false
+  interval: 60s
+  timeout: 10s
+```
+
+说明：
+
+- 当前只是预留配置。
+- 现在 GPFS 挂载会被 filesystem collector 当普通文件系统采集容量和健康状态。
+- 后续可以接入 `mmlsfs`、`mmdf`、`mmhealth`、`mmdiag` 等命令采集 GPFS 专有状态。
+
+## 故障隔离
+
+如果某个命令不存在，例如节点没有 `nvidia-smi`、`ipmitool` 或 `scontrol`，对应 collector 会失败并输出：
+
+```text
+node_ext_exporter_collector_up{collector="nvidia"} 0
+```
+
+其他 collector 不受影响。
+
+## 快速验证
+
+```bash
+./dist/node-metrics-exporter-linux-amd64 --print-metrics | head
+./dist/node-metrics-exporter-linux-amd64 --print-metrics | grep node_ext_node_filesystem_mount
+./dist/node-metrics-exporter-linux-amd64 --print-metrics | grep node_ext_slurm
+```
+
+后台服务验证：
+
+```bash
+./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml
+curl http://127.0.0.1:9108/healthz
+curl http://127.0.0.1:9108/metrics | head
+```
