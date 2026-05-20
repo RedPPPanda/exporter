@@ -1,1 +1,1 @@
-9a95570967853dd216e42062e483511412b350e8e2d4c6855dbd6e99a3c21dd7  dist/node-metrics-exporter-linux-amd64
+6cf6b123f58b481f6aef63d9f10f6036742ea2daa8ac8719c9f238fbe3690164  dist/node-metrics-exporter-linux-amd64

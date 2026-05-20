@@ -464,6 +464,14 @@ slurm:
   squeue: "squeue"
   node_name: ""
   collect_processes: true
+  include_user_label: true
+  user_resolve:
+    enabled: true
+    refresh_interval: 300s
+    job_user_cache_ttl: 1h
+    uid_cache_ttl: 12h
+    uid_negative_cache_ttl: 5m
+    uid_lookup_command: "getent"
 ```
 
 参数：
@@ -472,6 +480,13 @@ slurm:
 - `squeue`：`squeue` 命令路径。
 - `node_name`：Slurm 节点名。为空时使用系统 hostname。
 - `collect_processes`：是否采集本节点 Slurm 作业进程级指标。
+- `include_user_label`：是否在 Slurm job/process 指标里带 `user` label。这里的 user 来自 Slurm 或 UID 解析，不是 users collector 的登录状态判断。
+- `user_resolve.enabled`：是否启用作业用户解析和缓存。
+- `user_resolve.refresh_interval`：批量刷新 `job_id -> user` 的最小间隔。默认 300s，避免每次采集都打 Slurm。
+- `user_resolve.job_user_cache_ttl`：`job_id -> user` 缓存有效期。默认 1h。
+- `user_resolve.uid_cache_ttl`：`uid -> user` 成功解析缓存有效期。默认 12h。
+- `user_resolve.uid_negative_cache_ttl`：UID 解析失败时的短缓存有效期。默认 5m。
+- `user_resolve.uid_lookup_command`：UID 兜底解析命令，默认 `getent`。为空时不查 NSS/LDAP，直接使用 UID 字符串。
 
 节点状态来源：
 
@@ -484,6 +499,20 @@ scontrol show node <node>
 ```bash
 squeue -h -w <node> -t RUNNING -o %i
 ```
+
+作业用户批量刷新来源：
+
+```bash
+squeue -h -w <node> -t RUNNING -o "%i|%u"
+```
+
+用户解析优先级：
+
+1. 内存里的 `job_id -> user` 缓存。
+2. 到达 `refresh_interval` 后，批量 `squeue` 刷新当前节点 running job 的用户映射。
+3. 如果 Slurm 没返回该 job，则从进程 `/proc/<pid>/status` 取 UID。
+4. UID 通过 `getent passwd <uid>` 解析用户名，并按 `uid_cache_ttl` 缓存。
+5. 如果解析失败，按 `uid_negative_cache_ttl` 缓存 UID 字符串，避免频繁打 NSS/LDAP。
 
 节点级指标：
 
@@ -514,14 +543,23 @@ node_ext_slurm_node_jobs_running{node="gnode01"}
 进程级指标：
 
 ```text
-node_ext_slurm_job_processes{job_id="12345"}
-node_ext_slurm_job_process_info{job_id="12345",pid="1234",command="python"}
-node_ext_slurm_job_process_cpu_seconds_total{job_id="12345",pid="1234",command="python"}
-node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",pid="1234",command="python"}
-node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",pid="1234",command="python"}
-node_ext_slurm_job_process_read_bytes_total{job_id="12345",pid="1234",command="python"}
-node_ext_slurm_job_process_write_bytes_total{job_id="12345",pid="1234",command="python"}
+node_ext_slurm_job_process_info{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_seconds_total{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_read_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_write_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
 node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
+```
+
+job 级聚合指标：
+
+```text
+node_ext_slurm_job_processes{job_id="12345",user="alice"}
+node_ext_slurm_job_cpu_seconds_total{job_id="12345",user="alice"}
+node_ext_slurm_job_memory_rss_bytes{job_id="12345",user="alice"}
+node_ext_slurm_job_read_bytes_total{job_id="12345",user="alice"}
+node_ext_slurm_job_write_bytes_total{job_id="12345",user="alice"}
 ```
 
 说明：
@@ -530,6 +568,7 @@ node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
 - CPU usage ratio 需要至少两次采集后才会出现。
 - RSS 来自 `/proc/<pid>/stat`。
 - IO 来自 `/proc/<pid>/io` 的 `read_bytes` 和 `write_bytes`。
+- 作业用户解析有缓存，避免每个采集周期频繁请求 Slurm、NSS 或 LDAP。
 
 ### 关于 Slurm cgroup 和进程级网络带宽
 

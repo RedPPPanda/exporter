@@ -97,6 +97,14 @@ collectors:
     squeue: "squeue"
     node_name: ""
     collect_processes: true
+    include_user_label: true
+    user_resolve:
+      enabled: true
+      refresh_interval: 300s
+      job_user_cache_ttl: 1h
+      uid_cache_ttl: 12h
+      uid_negative_cache_ttl: 5m
+      uid_lookup_command: "getent"
 
   users:
     enabled: true

@@ -104,10 +104,21 @@ type IPMIConfig struct {
 
 type SlurmConfig struct {
 	CollectorConfig  `yaml:",inline"`
-	Scontrol         string `yaml:"scontrol"`
-	Squeue           string `yaml:"squeue"`
-	NodeName         string `yaml:"node_name"`
-	CollectProcesses bool   `yaml:"collect_processes"`
+	Scontrol         string                 `yaml:"scontrol"`
+	Squeue           string                 `yaml:"squeue"`
+	NodeName         string                 `yaml:"node_name"`
+	CollectProcesses bool                   `yaml:"collect_processes"`
+	IncludeUserLabel bool                   `yaml:"include_user_label"`
+	UserResolve      SlurmUserResolveConfig `yaml:"user_resolve"`
+}
+
+type SlurmUserResolveConfig struct {
+	Enabled             bool     `yaml:"enabled"`
+	RefreshInterval     Duration `yaml:"refresh_interval"`
+	JobUserCacheTTL     Duration `yaml:"job_user_cache_ttl"`
+	UIDCacheTTL         Duration `yaml:"uid_cache_ttl"`
+	UIDNegativeCacheTTL Duration `yaml:"uid_negative_cache_ttl"`
+	UIDLookupCommand    string   `yaml:"uid_lookup_command"`
 }
 
 type UsersConfig struct {
@@ -128,9 +139,23 @@ func Default() Config {
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(10*time.Second, 5*time.Second), Command: "nvidia-smi"},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(60*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor"},
-			Slurm:       SlurmConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Scontrol: "scontrol", Squeue: "squeue", CollectProcesses: true},
-			Users:       UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
-			GPFS:        CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
+			Slurm: SlurmConfig{
+				CollectorConfig:  enabled(30*time.Second, 10*time.Second),
+				Scontrol:         "scontrol",
+				Squeue:           "squeue",
+				CollectProcesses: true,
+				IncludeUserLabel: true,
+				UserResolve: SlurmUserResolveConfig{
+					Enabled:             true,
+					RefreshInterval:     Duration{5 * time.Minute},
+					JobUserCacheTTL:     Duration{time.Hour},
+					UIDCacheTTL:         Duration{12 * time.Hour},
+					UIDNegativeCacheTTL: Duration{5 * time.Minute},
+					UIDLookupCommand:    "getent",
+				},
+			},
+			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
+			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
 	}
 }
