@@ -1,0 +1,97 @@
+package filesystem
+
+import (
+	"bufio"
+	"context"
+	"os"
+	"strings"
+	"syscall"
+
+	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/config"
+	"node-metrics-exporter/internal/metrics"
+)
+
+type Collector struct {
+	excludeFSTypes     []string
+	excludeMountpoints []string
+}
+
+func New(cfg config.FilesystemConfig) *Collector {
+	return &Collector{excludeFSTypes: cfg.ExcludeFSTypes, excludeMountpoints: cfg.ExcludeMountpoints}
+}
+
+func (c *Collector) Name() string { return "filesystem" }
+
+func (c *Collector) Collect(_ context.Context) ([]metrics.Metric, error) {
+	mounts, err := readMounts()
+	if err != nil {
+		return nil, err
+	}
+	fsRes := collector.CompileRegexps(c.excludeFSTypes)
+	mpRes := collector.CompileRegexps(c.excludeMountpoints)
+	var out []metrics.Metric
+	for _, m := range mounts {
+		if collector.MatchesAny(m.fstype, fsRes) || collector.MatchesAny(m.mountpoint, mpRes) {
+			continue
+		}
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(m.mountpoint, &st); err != nil {
+			continue
+		}
+		labels := map[string]string{"device": m.device, "mountpoint": m.mountpoint, "fstype": m.fstype}
+		size := st.Blocks * uint64(st.Bsize)
+		free := st.Bfree * uint64(st.Bsize)
+		avail := st.Bavail * uint64(st.Bsize)
+		files := st.Files
+		filesFree := st.Ffree
+		readonly := 0.0
+		if strings.Contains(m.options, "ro") {
+			readonly = 1
+		}
+		out = append(out,
+			metrics.Metric{Name: "node_filesystem_size_bytes", Labels: labels, Value: float64(size)},
+			metrics.Metric{Name: "node_filesystem_free_bytes", Labels: labels, Value: float64(free)},
+			metrics.Metric{Name: "node_filesystem_avail_bytes", Labels: labels, Value: float64(avail)},
+			metrics.Metric{Name: "node_filesystem_usage_ratio", Labels: labels, Value: fsRatio(size-avail, size)},
+			metrics.Metric{Name: "node_filesystem_files_total", Labels: labels, Value: float64(files)},
+			metrics.Metric{Name: "node_filesystem_files_free", Labels: labels, Value: float64(filesFree)},
+			metrics.Metric{Name: "node_filesystem_readonly", Labels: labels, Value: readonly},
+		)
+	}
+	return out, nil
+}
+
+type mount struct {
+	device, mountpoint, fstype, options string
+}
+
+func readMounts() ([]mount, error) {
+	f, err := os.Open("/proc/self/mounts")
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []mount
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) >= 4 {
+			out = append(out, mount{device: unescape(fields[0]), mountpoint: unescape(fields[1]), fstype: fields[2], options: fields[3]})
+		}
+	}
+	return out, scanner.Err()
+}
+
+func unescape(v string) string {
+	v = strings.ReplaceAll(v, `\040`, " ")
+	v = strings.ReplaceAll(v, `\011`, "\t")
+	return v
+}
+
+func fsRatio(used, total uint64) float64 {
+	if total == 0 {
+		return 0
+	}
+	return float64(used) / float64(total)
+}

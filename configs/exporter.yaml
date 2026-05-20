@@ -1,0 +1,96 @@
+server:
+  listen: ":9108"
+  metrics_path: "/metrics"
+
+metrics:
+  # All metric names are rendered as <prefix>_<collector_metric_name>.
+  # Change this if existing hpc_* metrics already occupy that namespace.
+  prefix: "node_ext"
+
+collectors:
+  system:
+    enabled: true
+    interval: 10s
+    timeout: 3s
+
+  network:
+    enabled: true
+    interval: 10s
+    timeout: 3s
+    exclude_interfaces:
+      - "^lo$"
+      - "^docker.*"
+      - "^veth.*"
+      - "^br-.*"
+
+  filesystem:
+    enabled: true
+    interval: 30s
+    timeout: 5s
+    exclude_fstypes:
+      - tmpfs
+      - devtmpfs
+      - overlay
+      - squashfs
+      - proc
+      - sysfs
+      - cgroup2
+      - devpts
+      - securityfs
+      - debugfs
+      - tracefs
+      - bpf
+      - pstore
+      - efivarfs
+      - configfs
+      - fusectl
+      - mqueue
+      - hugetlbfs
+      - autofs
+      - binfmt_misc
+    exclude_mountpoints:
+      - "^/run"
+      - "^/var/lib/docker"
+
+  nvidia:
+    enabled: true
+    interval: 10s
+    timeout: 5s
+    command: "nvidia-smi"
+
+  # Reserved for non-NVIDIA accelerators. Parser support will be added when
+  # the target device command output is known.
+  accelerator_custom:
+    enabled: false
+    interval: 30s
+    timeout: 5s
+    command: ""
+    parser: "reserved"
+    labels: {}
+
+  ipmi:
+    enabled: true
+    interval: 60s
+    timeout: 15s
+    command: "ipmitool"
+    mode: "sensor"
+
+  slurm:
+    enabled: true
+    interval: 30s
+    timeout: 10s
+    scontrol: "scontrol"
+    squeue: "squeue"
+    node_name: ""
+
+  users:
+    enabled: true
+    interval: 300s
+    timeout: 10s
+    inactive_days: 90
+    expose_user_label: true
+
+  gpfs:
+    enabled: false
+    interval: 60s
+    timeout: 10s
