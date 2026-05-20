@@ -9,10 +9,11 @@ Default metric prefix is `node_ext`; change `metrics.prefix` in `configs/exporte
 - `system`: CPU, iowait, memory, swap, load, uptime, process count, zombie process count.
 - `network`: per-interface counters and byte rates.
 - `filesystem`: mounted filesystem capacity, inode usage, readonly state.
+- `checks`: optional file checks for existence, mtime, size, and change detection.
 - `nvidia`: NVIDIA GPU metrics from `nvidia-smi`.
 - `ipmi`: hardware sensors from `ipmitool sensor` or another configured mode.
-- `slurm`: current node state from `scontrol show node`, plus running job count from `squeue`.
-- `users`: login sessions, inactive users from `lastlog`, zombie processes by user.
+- `slurm`: current node state from `scontrol show node`, running job count from `squeue`, and optional local Slurm job process metrics from `/proc`.
+- `users`: aggregate login session count. User-level inactive account detection is intentionally not collected on compute nodes.
 - `gpfs`: reserved in config for future implementation.
 
 Each collector runs on its own interval and timeout. `/metrics` returns the latest cached values, so slow or failed collectors do not block Prometheus scrapes.
@@ -88,4 +89,5 @@ sudo systemctl enable --now node-metrics-exporter
 - `nvidia` collector requires `nvidia-smi`.
 - `ipmi` collector requires `ipmitool` and sufficient permissions.
 - `slurm` collector requires `scontrol` and `squeue` on each node.
-- User labels can create many time series. Disable `collectors.users.expose_user_label` if needed.
+- Per-process Slurm metrics identify processes through `SLURM_JOB_ID` or `SLURM_JOBID` in `/proc/<pid>/environ`.
+- Per-process network bandwidth is not available from procfs; use cgroup/eBPF integration for that in a later version.

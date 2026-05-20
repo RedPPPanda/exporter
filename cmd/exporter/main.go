@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/collector/checks"
 	"node-metrics-exporter/internal/collector/filesystem"
 	"node-metrics-exporter/internal/collector/gpu"
 	"node-metrics-exporter/internal/collector/ipmi"
@@ -87,6 +88,7 @@ func registerCollectors(r *collector.Runner, cfg config.Config) {
 	add(system.New(cfg.Collectors.System), cfg.Collectors.System.CollectorConfig)
 	add(system.NewNetwork(cfg.Collectors.Network), cfg.Collectors.Network.CollectorConfig)
 	add(filesystem.New(cfg.Collectors.Filesystem), cfg.Collectors.Filesystem.CollectorConfig)
+	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig)
 	add(gpu.NewNVIDIA(cfg.Collectors.NVIDIA), cfg.Collectors.NVIDIA.CollectorConfig)
 	add(ipmi.New(cfg.Collectors.IPMI), cfg.Collectors.IPMI.CollectorConfig)
 	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig)

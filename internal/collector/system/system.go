@@ -87,14 +87,11 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			out = appendFloat(out, "node_uptime_seconds", fields[0], nil)
 		}
 	}
-	totalProc, zombies, zombiesByUser := processCounts()
+	totalProc, zombies := processCounts()
 	out = append(out,
 		metrics.Metric{Name: "node_processes_total", Value: float64(totalProc)},
 		metrics.Metric{Name: "node_processes_zombie", Value: float64(zombies)},
 	)
-	for user, count := range zombiesByUser {
-		out = append(out, metrics.Metric{Name: "node_processes_zombie_by_uid", Labels: map[string]string{"uid": user}, Value: float64(count)})
-	}
 	return out, nil
 }
 
@@ -141,12 +138,11 @@ func readMeminfo() (map[string]uint64, error) {
 	return out, scanner.Err()
 }
 
-func processCounts() (int, int, map[string]int) {
+func processCounts() (int, int) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
-		return 0, 0, nil
+		return 0, 0
 	}
-	byUID := map[string]int{}
 	total, zombies := 0, 0
 	for _, e := range entries {
 		if _, err := strconv.Atoi(e.Name()); err != nil {
@@ -157,24 +153,17 @@ func processCounts() (int, int, map[string]int) {
 		if err != nil {
 			continue
 		}
-		stateZ, uid := false, ""
+		stateZ := false
 		for _, line := range strings.Split(string(status), "\n") {
 			if strings.HasPrefix(line, "State:") && strings.Contains(line, "Z") {
 				stateZ = true
 			}
-			if strings.HasPrefix(line, "Uid:") {
-				fields := strings.Fields(line)
-				if len(fields) > 1 {
-					uid = fields[1]
-				}
-			}
 		}
 		if stateZ {
 			zombies++
-			byUID[uid]++
 		}
 	}
-	return total, zombies, byUID
+	return total, zombies
 }
 
 func appendFloat(out []metrics.Metric, name, raw string, labels map[string]string) []metrics.Metric {

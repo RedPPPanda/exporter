@@ -54,6 +54,17 @@ collectors:
       - "^/run"
       - "^/var/lib/docker"
       - "^/sys/fs/cgroup"
+    # Optional: list critical mountpoints that must exist. Missing entries
+    # produce node_ext_node_filesystem_mount_present=0 and healthy=0.
+    expected_mountpoints: []
+
+  checks:
+    enabled: false
+    interval: 60s
+    timeout: 5s
+    files:
+      # - path: "/etc/passwd"
+      #   sha256: false
 
   nvidia:
     enabled: true
@@ -85,15 +96,14 @@ collectors:
     scontrol: "scontrol"
     squeue: "squeue"
     node_name: ""
+    collect_processes: true
 
   users:
     enabled: true
     interval: 300s
     timeout: 10s
-    inactive_days: 90
-    expose_user_label: true
-    exclude_users:
-      - "^(adm|bin|chrony|daemon|dbus|ftp|games|halt|lp|mail|munge|nobody|nvidia_gpu_exporter|operator|polkitd|postfix|rpc|rpcuser|shutdown|slurm|sshd|sssd|sync|systemd-.*|tss|unbound)$"
+    collect_login_sessions: true
+    collect_zombie_processes: false
 
   gpfs:
     enabled: false
