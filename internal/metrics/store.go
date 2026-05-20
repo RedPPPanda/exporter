@@ -36,7 +36,7 @@ func NewStore(prefix string) *Store {
 func (s *Store) Replace(source string, metrics []Metric) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.bySource[source] = metrics
+	s.bySource[source] = dedupe(metrics)
 	s.updatedAt = time.Now()
 }
 
@@ -112,4 +112,32 @@ func sanitizeName(v string) string {
 		return "_" + v
 	}
 	return v
+}
+
+func dedupe(metrics []Metric) []Metric {
+	seen := make(map[string]int, len(metrics))
+	out := make([]Metric, 0, len(metrics))
+	for _, m := range metrics {
+		key := metricKey(m)
+		if idx, ok := seen[key]; ok {
+			out[idx] = m
+			continue
+		}
+		seen[key] = len(out)
+		out = append(out, m)
+	}
+	return out
+}
+
+func metricKey(m Metric) string {
+	keys := make([]string, 0, len(m.Labels))
+	for k := range m.Labels {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	parts := []string{m.Name}
+	for _, k := range keys {
+		parts = append(parts, k+"="+m.Labels[k])
+	}
+	return strings.Join(parts, "\xff")
 }

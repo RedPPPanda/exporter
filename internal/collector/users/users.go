@@ -3,6 +3,7 @@ package users
 import (
 	"bufio"
 	"context"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -14,10 +15,11 @@ import (
 type Collector struct {
 	inactiveDays    int
 	exposeUserLabel bool
+	excludeUsers    []*regexp.Regexp
 }
 
 func New(cfg config.UsersConfig) *Collector {
-	return &Collector{inactiveDays: cfg.InactiveDays, exposeUserLabel: cfg.ExposeUserLabel}
+	return &Collector{inactiveDays: cfg.InactiveDays, exposeUserLabel: cfg.ExposeUserLabel, excludeUsers: collector.CompileRegexps(cfg.ExcludeUsers)}
 }
 
 func (c *Collector) Name() string { return "users" }
@@ -26,11 +28,17 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	var ms []metrics.Metric
 	sessions := c.loginSessions(ctx)
 	for name, count := range sessions {
+		if c.excluded(name) {
+			continue
+		}
 		labels := c.userLabels(name)
 		ms = append(ms, metrics.Metric{Name: "user_login_sessions", Labels: labels, Value: float64(count)})
 	}
 	inactive := c.inactiveUsers(ctx)
 	for name, days := range inactive {
+		if c.excluded(name) {
+			continue
+		}
 		labels := c.userLabels(name)
 		ms = append(ms, metrics.Metric{Name: "user_inactive_days", Labels: labels, Value: float64(days)})
 		if c.inactiveDays > 0 {
@@ -43,9 +51,16 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	zombies := zombieByUser(ctx)
 	for name, count := range zombies {
+		if c.excluded(name) {
+			continue
+		}
 		ms = append(ms, metrics.Metric{Name: "user_zombie_processes", Labels: c.userLabels(name), Value: float64(count)})
 	}
 	return ms, nil
+}
+
+func (c *Collector) excluded(name string) bool {
+	return collector.MatchesAny(name, c.excludeUsers)
 }
 
 func (c *Collector) userLabels(name string) map[string]string {

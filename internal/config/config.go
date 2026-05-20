@@ -99,8 +99,9 @@ type SlurmConfig struct {
 
 type UsersConfig struct {
 	CollectorConfig `yaml:",inline"`
-	InactiveDays    int  `yaml:"inactive_days"`
-	ExposeUserLabel bool `yaml:"expose_user_label"`
+	InactiveDays    int      `yaml:"inactive_days"`
+	ExposeUserLabel bool     `yaml:"expose_user_label"`
+	ExcludeUsers    []string `yaml:"exclude_users"`
 }
 
 func Default() Config {
@@ -110,12 +111,12 @@ func Default() Config {
 		Collectors: CollectorsConfig{
 			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
 			Network:     NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},
-			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker"}},
+			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}},
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(10*time.Second, 5*time.Second), Command: "nvidia-smi"},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(60*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor"},
 			Slurm:       SlurmConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Scontrol: "scontrol", Squeue: "squeue"},
-			Users:       UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), InactiveDays: 90, ExposeUserLabel: true},
+			Users:       UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), InactiveDays: 90, ExposeUserLabel: true, ExcludeUsers: []string{"^(adm|bin|chrony|daemon|dbus|ftp|games|halt|lp|mail|munge|nobody|nvidia_gpu_exporter|operator|polkitd|postfix|rpc|rpcuser|shutdown|slurm|sshd|sssd|sync|systemd-.*|tss|unbound)$"}},
 			GPFS:        CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
 	}

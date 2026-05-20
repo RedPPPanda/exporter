@@ -34,6 +34,7 @@ collectors:
       - squashfs
       - proc
       - sysfs
+      - cgroup
       - cgroup2
       - devpts
       - securityfs
@@ -48,9 +49,11 @@ collectors:
       - hugetlbfs
       - autofs
       - binfmt_misc
+      - rpc_pipefs
     exclude_mountpoints:
       - "^/run"
       - "^/var/lib/docker"
+      - "^/sys/fs/cgroup"
 
   nvidia:
     enabled: true
@@ -89,6 +92,8 @@ collectors:
     timeout: 10s
     inactive_days: 90
     expose_user_label: true
+    exclude_users:
+      - "^(adm|bin|chrony|daemon|dbus|ftp|games|halt|lp|mail|munge|nobody|nvidia_gpu_exporter|operator|polkitd|postfix|rpc|rpcuser|shutdown|slurm|sshd|sssd|sync|systemd-.*|tss|unbound)$"
 
   gpfs:
     enabled: false
