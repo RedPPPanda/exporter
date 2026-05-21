@@ -55,30 +55,32 @@ type CollectorConfig struct {
 }
 
 type CollectorsConfig struct {
-	System      SystemConfig        `yaml:"system"`
-	Network     NetworkConfig       `yaml:"network"`
-	Diskstats   DiskstatsConfig     `yaml:"diskstats"`
-	Pressure    PressureConfig      `yaml:"pressure"`
-	VMStat      VMStatConfig        `yaml:"vmstat"`
-	Sockstat    CollectorConfig     `yaml:"sockstat"`
-	Ethtool     EthtoolConfig       `yaml:"ethtool"`
-	Netstat     NetstatConfig       `yaml:"netstat"`
-	Textfile    TextfileConfig      `yaml:"textfile"`
-	Filesystem  FilesystemConfig    `yaml:"filesystem"`
-	Checks      ChecksConfig        `yaml:"checks"`
-	Services    ServicesConfig      `yaml:"services"`
-	IB          IBConfig            `yaml:"ib"`
-	EDAC        CollectorConfig     `yaml:"edac"`
-	PCIeAER     PCIeAERConfig       `yaml:"pcie_aer"`
-	NetdevStats NetdevStatsConfig   `yaml:"netdev_stats"`
-	NVIDIA      NVIDIAConfig        `yaml:"nvidia"`
-	Accelerator CustomCommandConfig `yaml:"accelerator_custom"`
-	IPMI        IPMIConfig          `yaml:"ipmi"`
-	Slurm       SlurmConfig         `yaml:"slurm"`
-	SlurmGlobal SlurmGlobalConfig   `yaml:"slurm_global"`
-	SlurmAcct   SlurmAcctConfig     `yaml:"slurm_acct"`
-	Users       UsersConfig         `yaml:"users"`
-	GPFS        CollectorConfig     `yaml:"gpfs"`
+	System       SystemConfig        `yaml:"system"`
+	Network      NetworkConfig       `yaml:"network"`
+	Diskstats    DiskstatsConfig     `yaml:"diskstats"`
+	Pressure     PressureConfig      `yaml:"pressure"`
+	VMStat       VMStatConfig        `yaml:"vmstat"`
+	Sockstat     CollectorConfig     `yaml:"sockstat"`
+	Ethtool      EthtoolConfig       `yaml:"ethtool"`
+	Netstat      NetstatConfig       `yaml:"netstat"`
+	Textfile     TextfileConfig      `yaml:"textfile"`
+	Filesystem   FilesystemConfig    `yaml:"filesystem"`
+	Checks       ChecksConfig        `yaml:"checks"`
+	Services     ServicesConfig      `yaml:"services"`
+	IB           IBConfig            `yaml:"ib"`
+	EDAC         CollectorConfig     `yaml:"edac"`
+	PCIeAER      PCIeAERConfig       `yaml:"pcie_aer"`
+	NetdevStats  NetdevStatsConfig   `yaml:"netdev_stats"`
+	OOM          OOMConfig           `yaml:"oom"`
+	NVIDIA       NVIDIAConfig        `yaml:"nvidia"`
+	Accelerator  CustomCommandConfig `yaml:"accelerator_custom"`
+	IPMI         IPMIConfig          `yaml:"ipmi"`
+	Slurm        SlurmConfig         `yaml:"slurm"`
+	SlurmProgram SlurmProgramConfig  `yaml:"slurm_program"`
+	SlurmGlobal  SlurmGlobalConfig   `yaml:"slurm_global"`
+	SlurmAcct    SlurmAcctConfig     `yaml:"slurm_acct"`
+	Users        UsersConfig         `yaml:"users"`
+	GPFS         CollectorConfig     `yaml:"gpfs"`
 }
 
 type SystemConfig struct {
@@ -168,6 +170,16 @@ type NetdevStatsConfig struct {
 	IncludeStats      []string `yaml:"include_stats"`
 }
 
+type OOMConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Sources         []string `yaml:"sources"`
+	JournalCommand  string   `yaml:"journal_command"`
+	DmesgCommand    string   `yaml:"dmesg_command"`
+	Since           string   `yaml:"since"`
+	IncludeMessages bool     `yaml:"include_messages"`
+	MaxMessages     int      `yaml:"max_messages"`
+}
+
 type NVIDIAConfig struct {
 	CollectorConfig  `yaml:",inline"`
 	Command          string   `yaml:"command"`
@@ -227,6 +239,29 @@ type SlurmUserResolveConfig struct {
 	UIDLookupCommand    string   `yaml:"uid_lookup_command"`
 }
 
+type SlurmProgramConfig struct {
+	CollectorConfig    `yaml:",inline"`
+	IncludeUserLabel   bool                    `yaml:"include_user_label"`
+	IncludeJobInfo     bool                    `yaml:"include_job_info"`
+	IncludeProcessInfo bool                    `yaml:"include_process_info"`
+	MaxProcessesPerJob int                     `yaml:"max_processes_per_job"`
+	Squeue             string                  `yaml:"squeue"`
+	States             []string                `yaml:"states"`
+	Cgroup             SlurmCgroupConfig       `yaml:"cgroup"`
+	Rules              SlurmProgramRulesConfig `yaml:"rules"`
+}
+
+type SlurmProgramRulesConfig struct {
+	IgnoreBases []string                `yaml:"ignore_bases"`
+	Exact       map[string]string       `yaml:"exact"`
+	Regex       []SlurmProgramRegexRule `yaml:"regex"`
+}
+
+type SlurmProgramRegexRule struct {
+	Pattern string `yaml:"pattern"`
+	Program string `yaml:"program"`
+}
+
 type SlurmGlobalConfig struct {
 	CollectorConfig `yaml:",inline"`
 	Scontrol        string   `yaml:"scontrol"`
@@ -270,6 +305,7 @@ func Default() Config {
 			EDAC:        CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{5 * time.Second}},
 			PCIeAER:     PCIeAERConfig{CollectorConfig: CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Roots: []string{"/sys/devices"}, MaxWalkDepth: 12},
 			NetdevStats: NetdevStatsConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^cni.*", "^flannel.*", "^br-.*", "^virbr.*", "^tap.*", "^tun.*", "^wg.*"}, IncludeStats: []string{"rx_errors", "tx_errors", "rx_dropped", "tx_dropped", "rx_crc_errors", "rx_frame_errors", "tx_carrier_errors", "collisions"}},
+			OOM:         OOMConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Sources: []string{"journal", "dmesg"}, JournalCommand: "journalctl", DmesgCommand: "dmesg", Since: "10m", MaxMessages: 20},
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(300*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
@@ -309,6 +345,23 @@ func Default() Config {
 					UIDNegativeCacheTTL: Duration{5 * time.Minute},
 					UIDLookupCommand:    "getent",
 				},
+			},
+			SlurmProgram: SlurmProgramConfig{
+				CollectorConfig:    CollectorConfig{Enabled: true, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
+				IncludeUserLabel:   true,
+				IncludeJobInfo:     true,
+				IncludeProcessInfo: false,
+				MaxProcessesPerJob: 20,
+				Squeue:             "squeue",
+				States:             []string{"RUNNING", "COMPLETING"},
+				Cgroup: SlurmCgroupConfig{
+					Enabled:          true,
+					Roots:            []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "/sys/fs/cgroup/slurm", "/sys/fs/cgroup"},
+					MaxWalkDepth:     10,
+					JobDirPatterns:   []string{`job_([0-9]+)`, `job([0-9]+)`, `slurmstepd.*job_([0-9]+)`},
+					ProcFilePatterns: []string{"step_*/user/task_*/cgroup.procs", "step_*/cgroup.procs", "cgroup.procs", "tasks"},
+				},
+				Rules: defaultSlurmProgramRules(),
 			},
 			SlurmGlobal: SlurmGlobalConfig{
 				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{15 * time.Second}},
@@ -350,10 +403,12 @@ func ClusterDefault() Config {
 	cfg.Collectors.EDAC.Enabled = false
 	cfg.Collectors.PCIeAER.CollectorConfig.Enabled = false
 	cfg.Collectors.NetdevStats.CollectorConfig.Enabled = false
+	cfg.Collectors.OOM.CollectorConfig.Enabled = false
 	cfg.Collectors.NVIDIA.CollectorConfig.Enabled = false
 	cfg.Collectors.Accelerator.CollectorConfig.Enabled = false
 	cfg.Collectors.IPMI.CollectorConfig.Enabled = false
 	cfg.Collectors.Slurm.CollectorConfig.Enabled = false
+	cfg.Collectors.SlurmProgram.CollectorConfig.Enabled = false
 	cfg.Collectors.Users.CollectorConfig.Enabled = false
 	cfg.Collectors.GPFS.Enabled = false
 	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
@@ -363,6 +418,33 @@ func ClusterDefault() Config {
 
 func enabled(interval, timeout time.Duration) CollectorConfig {
 	return CollectorConfig{Enabled: true, Interval: Duration{interval}, Timeout: Duration{timeout}}
+}
+
+func defaultSlurmProgramRules() SlurmProgramRulesConfig {
+	return SlurmProgramRulesConfig{
+		IgnoreBases: []string{"sh", "bash", "dash", "zsh", "env", "nohup", "timeout", "time", "sleep", "slurm_script", "slurmstepd", "slurmd", "srun", "salloc", "sbatch", "mpirun", "mpiexec", "mpiexec.hydra", "orted", "prterun", "singularity", "apptainer", "docker", "podman", "ssh", "sshd"},
+		Exact: map[string]string{
+			"vasp_std": "vasp", "vasp_gam": "vasp", "vasp_ncl": "vasp", "vasp": "vasp",
+			"g16": "gaussian", "g09": "gaussian", "g03": "gaussian", "gaussian": "gaussian",
+			"pw.x": "qe", "ph.x": "qe", "cp.x": "qe", "pp.x": "qe", "dos.x": "qe", "bands.x": "qe", "projwfc.x": "qe",
+			"wannier90.x": "wannier90", "wannier90": "wannier90", "postw90.x": "wannier90", "postw90": "wannier90",
+			"gmx": "gromacs", "gmx_mpi": "gromacs", "mdrun": "gromacs", "mdrun_mpi": "gromacs",
+			"lmp": "lammps", "lammps": "lammps", "cp2k.psmp": "cp2k", "cp2k.popt": "cp2k",
+			"namd": "namd", "namd2": "namd", "namd3": "namd", "pmemd": "amber", "pmemd.cuda": "amber", "sander": "amber",
+			"wrf.exe": "wrf", "real.exe": "wrf", "fluent": "ansys", "comsol": "comsol", "comsolbatch": "comsol", "abaqus": "abaqus",
+			"blastn": "blast", "blastp": "blast", "bwa": "bwa", "samtools": "samtools", "bcftools": "bcftools", "hisat2": "hisat2", "star": "star", "minimap2": "minimap2",
+			"python": "python", "python2": "python", "python3": "python", "pypy": "python", "R": "r", "Rscript": "r", "julia": "julia", "matlab": "matlab", "java": "java",
+		},
+		Regex: []SlurmProgramRegexRule{
+			{Pattern: `^vasp($|[._-].*)`, Program: "vasp"},
+			{Pattern: `^cp2k(\..*)?$`, Program: "cp2k"},
+			{Pattern: `^(lmp|lammps).*`, Program: "lammps"},
+			{Pattern: `^(gmx|gmx_mpi|mdrun|mdrun_mpi)$`, Program: "gromacs"},
+			{Pattern: `^(python|python[0-9.]*|pypy[0-9]*)$`, Program: "python"},
+			{Pattern: `^(R|Rscript)$`, Program: "r"},
+			{Pattern: `^(wannier90|postw90)(\..*)?$`, Program: "wannier90"},
+		},
+	}
 }
 
 func Load(path string) (Config, error) {

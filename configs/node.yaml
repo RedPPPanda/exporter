@@ -169,6 +169,18 @@ collectors:
             - rx_frame_errors
             - tx_carrier_errors
             - collisions
+    oom:
+        enabled: false
+        interval: 5m0s
+        timeout: 10s
+        sources:
+            - journal
+            - dmesg
+        journal_command: journalctl
+        dmesg_command: dmesg
+        since: 10m
+        include_messages: false
+        max_messages: 20
     nvidia:
         enabled: true
         interval: 30s
@@ -237,6 +249,135 @@ collectors:
             uid_cache_ttl: 12h0m0s
             uid_negative_cache_ttl: 5m0s
             uid_lookup_command: getent
+    slurm_program:
+        enabled: true
+        interval: 1m0s
+        timeout: 10s
+        include_user_label: true
+        include_job_info: true
+        include_process_info: false
+        max_processes_per_job: 20
+        squeue: squeue
+        states:
+            - RUNNING
+            - COMPLETING
+        cgroup:
+            enabled: true
+            roots:
+                - /sys/fs/cgroup/system.slice/slurmstepd.scope
+                - /sys/fs/cgroup/slurm
+                - /sys/fs/cgroup
+            max_walk_depth: 10
+            job_dir_patterns:
+                - job_([0-9]+)
+                - job([0-9]+)
+                - slurmstepd.*job_([0-9]+)
+            proc_file_patterns:
+                - step_*/user/task_*/cgroup.procs
+                - step_*/cgroup.procs
+                - cgroup.procs
+                - tasks
+            memory_current_files: []
+        rules:
+            ignore_bases:
+                - sh
+                - bash
+                - dash
+                - zsh
+                - env
+                - nohup
+                - timeout
+                - time
+                - sleep
+                - slurm_script
+                - slurmstepd
+                - slurmd
+                - srun
+                - salloc
+                - sbatch
+                - mpirun
+                - mpiexec
+                - mpiexec.hydra
+                - orted
+                - prterun
+                - singularity
+                - apptainer
+                - docker
+                - podman
+                - ssh
+                - sshd
+            exact:
+                R: r
+                Rscript: r
+                abaqus: abaqus
+                bands.x: qe
+                bcftools: bcftools
+                blastn: blast
+                blastp: blast
+                bwa: bwa
+                comsol: comsol
+                comsolbatch: comsol
+                cp.x: qe
+                cp2k.popt: cp2k
+                cp2k.psmp: cp2k
+                dos.x: qe
+                fluent: ansys
+                g03: gaussian
+                g09: gaussian
+                g16: gaussian
+                gaussian: gaussian
+                gmx: gromacs
+                gmx_mpi: gromacs
+                hisat2: hisat2
+                java: java
+                julia: julia
+                lammps: lammps
+                lmp: lammps
+                matlab: matlab
+                mdrun: gromacs
+                mdrun_mpi: gromacs
+                minimap2: minimap2
+                namd: namd
+                namd2: namd
+                namd3: namd
+                ph.x: qe
+                pmemd: amber
+                pmemd.cuda: amber
+                postw90: wannier90
+                postw90.x: wannier90
+                pp.x: qe
+                projwfc.x: qe
+                pw.x: qe
+                pypy: python
+                python: python
+                python2: python
+                python3: python
+                real.exe: wrf
+                samtools: samtools
+                sander: amber
+                star: star
+                vasp: vasp
+                vasp_gam: vasp
+                vasp_ncl: vasp
+                vasp_std: vasp
+                wannier90: wannier90
+                wannier90.x: wannier90
+                wrf.exe: wrf
+            regex:
+                - pattern: ^vasp($|[._-].*)
+                  program: vasp
+                - pattern: ^cp2k(\..*)?$
+                  program: cp2k
+                - pattern: ^(lmp|lammps).*
+                  program: lammps
+                - pattern: ^(gmx|gmx_mpi|mdrun|mdrun_mpi)$
+                  program: gromacs
+                - pattern: ^(python|python[0-9.]*|pypy[0-9]*)$
+                  program: python
+                - pattern: ^(R|Rscript)$
+                  program: r
+                - pattern: ^(wannier90|postw90)(\..*)?$
+                  program: wannier90
     slurm_global:
         enabled: false
         interval: 1m0s

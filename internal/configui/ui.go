@@ -71,12 +71,14 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("16. collectors.edac")
 		fmt.Println("17. collectors.pcie_aer")
 		fmt.Println("18. collectors.netdev_stats")
-		fmt.Println("19. collectors.nvidia")
-		fmt.Println("20. collectors.ipmi")
-		fmt.Println("21. collectors.slurm")
-		fmt.Println("22. collectors.slurm_acct")
-		fmt.Println("23. collectors.users")
-		fmt.Println("24. collectors.gpfs")
+		fmt.Println("19. collectors.oom")
+		fmt.Println("20. collectors.nvidia")
+		fmt.Println("21. collectors.ipmi")
+		fmt.Println("22. collectors.slurm")
+		fmt.Println("23. collectors.slurm_program")
+		fmt.Println("24. collectors.slurm_acct")
+		fmt.Println("25. collectors.users")
+		fmt.Println("26. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -120,16 +122,20 @@ func (ui *UI) mainMenu() error {
 		case "18":
 			ui.editNetdevStats()
 		case "19":
-			ui.editNVIDIA()
+			ui.editOOM()
 		case "20":
-			ui.editIPMI()
+			ui.editNVIDIA()
 		case "21":
-			ui.editSlurm()
+			ui.editIPMI()
 		case "22":
-			ui.editSlurmAcct()
+			ui.editSlurm()
 		case "23":
-			ui.editUsers()
+			ui.editSlurmProgram()
 		case "24":
+			ui.editSlurmAcct()
+		case "25":
+			ui.editUsers()
+		case "26":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -226,6 +232,45 @@ func (ui *UI) editNetdevStats() {
 			ui.editStringList("exclude_interfaces", &c.ExcludeInterfaces)
 		case "3":
 			ui.editStringList("include_stats", &c.IncludeStats)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editOOM() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.OOM
+		fmt.Println("collectors.oom")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. sources")
+		fmt.Println("3. journal_command:", c.JournalCommand)
+		fmt.Println("4. dmesg_command:", c.DmesgCommand)
+		fmt.Println("5. since:", c.Since)
+		fmt.Println("6. include_messages:", c.IncludeMessages)
+		fmt.Println("7. max_messages:", c.MaxMessages)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.oom", &c.CollectorConfig)
+		case "2":
+			ui.editStringList("sources", &c.Sources)
+		case "3":
+			c.JournalCommand = ui.promptDefault("journal_command", c.JournalCommand)
+			ui.dirty = true
+		case "4":
+			c.DmesgCommand = ui.promptDefault("dmesg_command", c.DmesgCommand)
+			ui.dirty = true
+		case "5":
+			c.Since = ui.promptDefault("since", c.Since)
+			ui.dirty = true
+		case "6":
+			c.IncludeMessages = ui.promptBool("include_messages", c.IncludeMessages)
+			ui.dirty = true
+		case "7":
+			c.MaxMessages = int(ui.promptInt64("max_messages", int64(c.MaxMessages)))
+			ui.dirty = true
 		case "b":
 			return
 		}
@@ -662,6 +707,81 @@ func (ui *UI) editSlurmUserResolve() {
 		case "6":
 			r.UIDLookupCommand = ui.promptDefault("uid_lookup_command", r.UIDLookupCommand)
 			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmProgram() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.SlurmProgram
+		fmt.Println("collectors.slurm_program")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. include_user_label:", c.IncludeUserLabel)
+		fmt.Println("3. include_job_info:", c.IncludeJobInfo)
+		fmt.Println("4. include_process_info:", c.IncludeProcessInfo)
+		fmt.Println("5. max_processes_per_job:", c.MaxProcessesPerJob)
+		fmt.Println("6. squeue:", c.Squeue)
+		fmt.Println("7. states")
+		fmt.Println("8. cgroup")
+		fmt.Println("9. rules.ignore_bases")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.slurm_program", &c.CollectorConfig)
+		case "2":
+			c.IncludeUserLabel = ui.promptBool("include_user_label", c.IncludeUserLabel)
+			ui.dirty = true
+		case "3":
+			c.IncludeJobInfo = ui.promptBool("include_job_info", c.IncludeJobInfo)
+			ui.dirty = true
+		case "4":
+			c.IncludeProcessInfo = ui.promptBool("include_process_info", c.IncludeProcessInfo)
+			ui.dirty = true
+		case "5":
+			c.MaxProcessesPerJob = int(ui.promptInt64("max_processes_per_job", int64(c.MaxProcessesPerJob)))
+			ui.dirty = true
+		case "6":
+			c.Squeue = ui.promptDefault("squeue", c.Squeue)
+			ui.dirty = true
+		case "7":
+			ui.editStringList("states", &c.States)
+		case "8":
+			ui.editSlurmProgramCgroup()
+		case "9":
+			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmProgramCgroup() {
+	for {
+		ui.clear()
+		cg := &ui.cfg.Collectors.SlurmProgram.Cgroup
+		fmt.Println("collectors.slurm_program.cgroup")
+		fmt.Println("1. enabled:", cg.Enabled)
+		fmt.Println("2. roots")
+		fmt.Println("3. max_walk_depth:", cg.MaxWalkDepth)
+		fmt.Println("4. job_dir_patterns")
+		fmt.Println("5. proc_file_patterns")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			cg.Enabled = ui.promptBool("enabled", cg.Enabled)
+			ui.dirty = true
+		case "2":
+			ui.editStringList("roots", &cg.Roots)
+		case "3":
+			cg.MaxWalkDepth = int(ui.promptInt64("max_walk_depth", int64(cg.MaxWalkDepth)))
+			ui.dirty = true
+		case "4":
+			ui.editStringList("job_dir_patterns", &cg.JobDirPatterns)
+		case "5":
+			ui.editStringList("proc_file_patterns", &cg.ProcFilePatterns)
 		case "b":
 			return
 		}

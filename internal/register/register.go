@@ -12,12 +12,14 @@ import (
 	"node-metrics-exporter/internal/collector/ipmi"
 	"node-metrics-exporter/internal/collector/netdevstats"
 	"node-metrics-exporter/internal/collector/netstat"
+	"node-metrics-exporter/internal/collector/oom"
 	"node-metrics-exporter/internal/collector/pcieaer"
 	"node-metrics-exporter/internal/collector/pressure"
 	"node-metrics-exporter/internal/collector/services"
 	"node-metrics-exporter/internal/collector/slurm"
 	"node-metrics-exporter/internal/collector/slurmacct"
 	"node-metrics-exporter/internal/collector/slurmglobal"
+	"node-metrics-exporter/internal/collector/slurmprogram"
 	"node-metrics-exporter/internal/collector/sockstat"
 	"node-metrics-exporter/internal/collector/system"
 	"node-metrics-exporter/internal/collector/textfile"
@@ -49,9 +51,11 @@ func Node(r *collector.Runner, cfg config.Config) {
 	add(edac.New(cfg.Collectors.EDAC), cfg.Collectors.EDAC)
 	add(pcieaer.New(cfg.Collectors.PCIeAER), cfg.Collectors.PCIeAER.CollectorConfig)
 	add(netdevstats.New(cfg.Collectors.NetdevStats), cfg.Collectors.NetdevStats.CollectorConfig)
+	add(oom.New(cfg.Collectors.OOM), cfg.Collectors.OOM.CollectorConfig)
 	add(gpu.NewNVIDIA(cfg.Collectors.NVIDIA), cfg.Collectors.NVIDIA.CollectorConfig)
 	add(ipmi.New(cfg.Collectors.IPMI), cfg.Collectors.IPMI.CollectorConfig)
 	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig)
+	add(slurmprogram.New(cfg.Collectors.SlurmProgram), cfg.Collectors.SlurmProgram.CollectorConfig)
 	add(users.New(cfg.Collectors.Users), cfg.Collectors.Users.CollectorConfig)
 }
 

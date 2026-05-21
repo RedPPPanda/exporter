@@ -1,312 +1,414 @@
 server:
-  listen: ":9108"
-  metrics_path: "/metrics"
-
+    listen: :9108
+    metrics_path: /metrics
 metrics:
-  # All metric names are rendered as <prefix>_<collector_metric_name>.
-  # Change this if existing hpc_* metrics already occupy that namespace.
-  prefix: "node_ext"
-
+    prefix: node_ext
 collectors:
-  system:
-    enabled: true
-    interval: 10s
-    timeout: 3s
-
-  network:
-    enabled: true
-    interval: 10s
-    timeout: 3s
-    exclude_interfaces:
-      - "^lo$"
-      - "^docker.*"
-      - "^veth.*"
-      - "^br-.*"
-
-  diskstats:
-    enabled: true
-    interval: 30s
-    timeout: 3s
-    include_devices: []
-    exclude_devices:
-      - "^loop.*"
-      - "^ram.*"
-      - "^dm-.*"
-
-  pressure:
-    enabled: true
-    interval: 30s
-    timeout: 3s
-    resources:
-      - cpu
-      - memory
-      - io
-
-  vmstat:
-    enabled: true
-    interval: 30s
-    timeout: 3s
-    fields:
-      - pgmajfault
-      - pswpin
-      - pswpout
-      - oom_kill
-      - allocstall_normal
-      - pgscan_kswapd
-      - pgsteal_kswapd
-
-  sockstat:
-    enabled: true
-    interval: 30s
-    timeout: 3s
-
-  ethtool:
-    enabled: true
-    interval: 60s
-    timeout: 5s
-    command: "ethtool"
-    exclude_interfaces:
-      - "^lo$"
-      - "^docker.*"
-      - "^veth.*"
-      - "^br-.*"
-    collect_stats: false
-    include_stats: []
-
-  netstat:
-    enabled: true
-    interval: 30s
-    timeout: 3s
-    fields:
-      - Tcp_RetransSegs
-      - Tcp_InSegs
-      - Tcp_OutSegs
-      - Tcp_CurrEstab
-      - Ip_InDiscards
-      - Ip_OutDiscards
-
-  textfile:
-    enabled: false
-    interval: 60s
-    timeout: 5s
-    directories:
-      - /var/lib/node_exporter/textfile_collector
-    max_file_size_bytes: 1048576
-    include_metrics: []
-    exclude_metrics: []
-
-  filesystem:
-    enabled: true
-    interval: 30s
-    timeout: 5s
-    exclude_fstypes:
-      - tmpfs
-      - devtmpfs
-      - overlay
-      - squashfs
-      - proc
-      - sysfs
-      - cgroup
-      - cgroup2
-      - devpts
-      - securityfs
-      - debugfs
-      - tracefs
-      - bpf
-      - pstore
-      - efivarfs
-      - configfs
-      - fusectl
-      - mqueue
-      - hugetlbfs
-      - autofs
-      - binfmt_misc
-      - rpc_pipefs
-    exclude_mountpoints:
-      - "^/run"
-      - "^/var/lib/docker"
-      - "^/sys/fs/cgroup"
-    # Optional: list critical mountpoints that must exist. Missing entries
-    # produce node_ext_node_filesystem_mount_present=0 and healthy=0.
-    expected_mountpoints: []
-    # Optional: only these extra mountpoints emit mount_healthy by default.
-    # Set check_all_mounts_health=true to emit health for every collected mount.
-    health_check_mountpoints: []
-    check_all_mounts_health: false
-
-  checks:
-    enabled: false
-    interval: 60s
-    timeout: 5s
-    files:
-      # - path: "/etc/passwd"
-      #   sha256: false
-
-  services:
-    enabled: true
-    interval: 60s
-    timeout: 5s
-    names:
-      - gpfs.service
-      - slurmd.service
-      - munge.service
-
-  ib:
-    enabled: true
-    interval: 30s
-    timeout: 5s
-    prefer: "auto" # auto, sysfs, tools, net
-
-  edac:
-    enabled: true
-    interval: 300s
-    timeout: 5s
-
-  pcie_aer:
-    enabled: true
-    interval: 300s
-    timeout: 10s
-    roots:
-      - /sys/devices
-    max_walk_depth: 12
-
-  netdev_stats:
-    enabled: false
-    interval: 60s
-    timeout: 5s
-    exclude_interfaces:
-      - "^lo$"
-      - "^docker.*"
-      - "^veth.*"
-      - "^cni.*"
-      - "^flannel.*"
-      - "^br-.*"
-      - "^virbr.*"
-      - "^tap.*"
-      - "^tun.*"
-      - "^wg.*"
-    include_stats:
-      - rx_errors
-      - tx_errors
-      - rx_dropped
-      - tx_dropped
-      - rx_crc_errors
-      - rx_frame_errors
-      - tx_carrier_errors
-      - collisions
-
-  nvidia:
-    enabled: true
-    interval: 30s
-    timeout: 10s
-    command: "nvidia-smi"
-    profile: "extended" # basic or extended; extended falls back to basic.
-    collect_processes: true
-    include_user_label: true
-    uid_lookup_command: "getent"
-    uid_cache_ttl: 12h
-
-  # Reserved for non-NVIDIA accelerators. Parser support will be added when
-  # the target device command output is known.
-  accelerator_custom:
-    enabled: false
-    interval: 30s
-    timeout: 5s
-    command: ""
-    parser: "reserved"
-    labels: {}
-
-  ipmi:
-    enabled: true
-    interval: 300s
-    timeout: 15s
-    command: "ipmitool"
-    mode: "sensor"
-    include_sensors:
-      - ".*Temp.*"
-      - ".*Fan.*"
-      - ".*Power.*"
-      - ".*Volt.*"
-    exclude_sensors: []
-
-  slurm:
-    enabled: true
-    interval: 30s
-    timeout: 10s
-    scontrol: "scontrol"
-    squeue: "squeue"
-    node_name: ""
-    collect_processes: true
-    include_user_label: true
-    process_discovery:
-      # cgroup avoids scanning every /proc/<pid>/environ on busy nodes.
-      # environ is kept as a compatibility fallback.
-      methods:
-        - cgroup
-        - environ
-    cgroup:
-      enabled: true
-      roots:
-        - /sys/fs/cgroup/system.slice/slurmstepd.scope
-        - /sys/fs/cgroup/slurm
-        - /sys/fs/cgroup
-      max_walk_depth: 10
-      job_dir_patterns:
-        - "job_([0-9]+)"
-        - "job([0-9]+)"
-        - "slurmstepd.*job_([0-9]+)"
-      proc_file_patterns:
-        - "step_*/user/task_*/cgroup.procs"
-        - "step_*/cgroup.procs"
-        - "cgroup.procs"
-        - "tasks"
-      memory_current_files:
-        - memory.current
-        - memory.usage_in_bytes
-    user_resolve:
-      enabled: true
-      refresh_interval: 300s
-      job_user_cache_ttl: 1h
-      uid_cache_ttl: 12h
-      uid_negative_cache_ttl: 5m
-      uid_lookup_command: "getent"
-
-  # Disabled in node exporter. Use cluster-metrics-exporter on a management
-  # or login node for global Slurm job/node facts.
-  slurm_global:
-    enabled: false
-    interval: 60s
-    timeout: 15s
-    scontrol: "scontrol"
-    squeue: "squeue"
-    include_jobs: true
-    include_nodes: true
-    states:
-      - RUNNING
-      - PENDING
-      - COMPLETING
-      - CONFIGURING
-
-  slurm_acct:
-    enabled: false
-    interval: 300s
-    timeout: 30s
-    sacct: "sacct"
-    since: "24h"
-    include_states:
-      - OUT_OF_MEMORY
-      - OOM
-      - FAILED
-      - CANCELLED
-
-  users:
-    enabled: true
-    interval: 300s
-    timeout: 10s
-    collect_login_sessions: true
-    collect_zombie_processes: false
-
-  gpfs:
-    enabled: false
-    interval: 60s
-    timeout: 10s
+    system:
+        enabled: true
+        interval: 10s
+        timeout: 3s
+    network:
+        enabled: true
+        interval: 10s
+        timeout: 3s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^br-.*
+    diskstats:
+        enabled: true
+        interval: 30s
+        timeout: 3s
+        include_devices: []
+        exclude_devices:
+            - ^loop.*
+            - ^ram.*
+            - ^dm-.*
+    pressure:
+        enabled: true
+        interval: 30s
+        timeout: 3s
+        resources:
+            - cpu
+            - memory
+            - io
+    vmstat:
+        enabled: true
+        interval: 30s
+        timeout: 3s
+        fields:
+            - pgmajfault
+            - pswpin
+            - pswpout
+            - oom_kill
+            - allocstall_normal
+            - pgscan_kswapd
+            - pgsteal_kswapd
+    sockstat:
+        enabled: true
+        interval: 30s
+        timeout: 3s
+    ethtool:
+        enabled: true
+        interval: 1m0s
+        timeout: 5s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^br-.*
+        collect_stats: false
+        include_stats: []
+        command: ethtool
+    netstat:
+        enabled: true
+        interval: 30s
+        timeout: 3s
+        fields:
+            - Tcp_RetransSegs
+            - Tcp_InSegs
+            - Tcp_OutSegs
+            - Tcp_CurrEstab
+            - Ip_InDiscards
+            - Ip_OutDiscards
+    textfile:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        directories:
+            - /var/lib/node_exporter/textfile_collector
+        max_file_size_bytes: 1048576
+        include_metrics: []
+        exclude_metrics: []
+    filesystem:
+        enabled: true
+        interval: 30s
+        timeout: 5s
+        exclude_fstypes:
+            - tmpfs
+            - devtmpfs
+            - overlay
+            - squashfs
+            - proc
+            - sysfs
+            - cgroup
+            - cgroup2
+            - devpts
+            - securityfs
+            - debugfs
+            - tracefs
+            - bpf
+            - pstore
+            - efivarfs
+            - configfs
+            - fusectl
+            - mqueue
+            - hugetlbfs
+            - autofs
+            - binfmt_misc
+            - rpc_pipefs
+        exclude_mountpoints:
+            - ^/run
+            - ^/var/lib/docker
+            - ^/sys/fs/cgroup
+        expected_mountpoints: []
+        health_check_mountpoints: []
+        check_all_mounts_health: false
+    checks:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        files: []
+    services:
+        enabled: true
+        interval: 1m0s
+        timeout: 5s
+        names:
+            - gpfs.service
+            - slurmd.service
+            - munge.service
+    ib:
+        enabled: true
+        interval: 30s
+        timeout: 5s
+        prefer: auto
+    edac:
+        enabled: true
+        interval: 5m0s
+        timeout: 5s
+    pcie_aer:
+        enabled: true
+        interval: 5m0s
+        timeout: 10s
+        roots:
+            - /sys/devices
+        max_walk_depth: 12
+    netdev_stats:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^cni.*
+            - ^flannel.*
+            - ^br-.*
+            - ^virbr.*
+            - ^tap.*
+            - ^tun.*
+            - ^wg.*
+        include_stats:
+            - rx_errors
+            - tx_errors
+            - rx_dropped
+            - tx_dropped
+            - rx_crc_errors
+            - rx_frame_errors
+            - tx_carrier_errors
+            - collisions
+    oom:
+        enabled: false
+        interval: 5m0s
+        timeout: 10s
+        sources:
+            - journal
+            - dmesg
+        journal_command: journalctl
+        dmesg_command: dmesg
+        since: 10m
+        include_messages: false
+        max_messages: 20
+    nvidia:
+        enabled: true
+        interval: 30s
+        timeout: 10s
+        command: nvidia-smi
+        profile: extended
+        collect_processes: true
+        include_user_label: true
+        uid_lookup_command: getent
+        uid_cache_ttl: 12h0m0s
+    accelerator_custom:
+        enabled: false
+        interval: 30s
+        timeout: 5s
+        command: ""
+        parser: reserved
+        labels: {}
+    ipmi:
+        enabled: true
+        interval: 5m0s
+        timeout: 15s
+        command: ipmitool
+        mode: sensor
+        include_sensors:
+            - .*Temp.*
+            - .*Fan.*
+            - .*Power.*
+            - .*Volt.*
+        exclude_sensors: []
+    slurm:
+        enabled: true
+        interval: 30s
+        timeout: 10s
+        scontrol: scontrol
+        squeue: squeue
+        node_name: ""
+        collect_processes: true
+        include_user_label: true
+        process_discovery:
+            methods:
+                - cgroup
+                - environ
+        cgroup:
+            enabled: true
+            roots:
+                - /sys/fs/cgroup/system.slice/slurmstepd.scope
+                - /sys/fs/cgroup/slurm
+                - /sys/fs/cgroup
+            max_walk_depth: 10
+            job_dir_patterns:
+                - job_([0-9]+)
+                - job([0-9]+)
+                - slurmstepd.*job_([0-9]+)
+            proc_file_patterns:
+                - step_*/user/task_*/cgroup.procs
+                - step_*/cgroup.procs
+                - cgroup.procs
+                - tasks
+            memory_current_files:
+                - memory.current
+                - memory.usage_in_bytes
+        user_resolve:
+            enabled: true
+            refresh_interval: 5m0s
+            job_user_cache_ttl: 1h0m0s
+            uid_cache_ttl: 12h0m0s
+            uid_negative_cache_ttl: 5m0s
+            uid_lookup_command: getent
+    slurm_program:
+        enabled: true
+        interval: 1m0s
+        timeout: 10s
+        include_user_label: true
+        include_job_info: true
+        include_process_info: false
+        max_processes_per_job: 20
+        squeue: squeue
+        states:
+            - RUNNING
+            - COMPLETING
+        cgroup:
+            enabled: true
+            roots:
+                - /sys/fs/cgroup/system.slice/slurmstepd.scope
+                - /sys/fs/cgroup/slurm
+                - /sys/fs/cgroup
+            max_walk_depth: 10
+            job_dir_patterns:
+                - job_([0-9]+)
+                - job([0-9]+)
+                - slurmstepd.*job_([0-9]+)
+            proc_file_patterns:
+                - step_*/user/task_*/cgroup.procs
+                - step_*/cgroup.procs
+                - cgroup.procs
+                - tasks
+            memory_current_files: []
+        rules:
+            ignore_bases:
+                - sh
+                - bash
+                - dash
+                - zsh
+                - env
+                - nohup
+                - timeout
+                - time
+                - sleep
+                - slurm_script
+                - slurmstepd
+                - slurmd
+                - srun
+                - salloc
+                - sbatch
+                - mpirun
+                - mpiexec
+                - mpiexec.hydra
+                - orted
+                - prterun
+                - singularity
+                - apptainer
+                - docker
+                - podman
+                - ssh
+                - sshd
+            exact:
+                R: r
+                Rscript: r
+                abaqus: abaqus
+                bands.x: qe
+                bcftools: bcftools
+                blastn: blast
+                blastp: blast
+                bwa: bwa
+                comsol: comsol
+                comsolbatch: comsol
+                cp.x: qe
+                cp2k.popt: cp2k
+                cp2k.psmp: cp2k
+                dos.x: qe
+                fluent: ansys
+                g03: gaussian
+                g09: gaussian
+                g16: gaussian
+                gaussian: gaussian
+                gmx: gromacs
+                gmx_mpi: gromacs
+                hisat2: hisat2
+                java: java
+                julia: julia
+                lammps: lammps
+                lmp: lammps
+                matlab: matlab
+                mdrun: gromacs
+                mdrun_mpi: gromacs
+                minimap2: minimap2
+                namd: namd
+                namd2: namd
+                namd3: namd
+                ph.x: qe
+                pmemd: amber
+                pmemd.cuda: amber
+                postw90: wannier90
+                postw90.x: wannier90
+                pp.x: qe
+                projwfc.x: qe
+                pw.x: qe
+                pypy: python
+                python: python
+                python2: python
+                python3: python
+                real.exe: wrf
+                samtools: samtools
+                sander: amber
+                star: star
+                vasp: vasp
+                vasp_gam: vasp
+                vasp_ncl: vasp
+                vasp_std: vasp
+                wannier90: wannier90
+                wannier90.x: wannier90
+                wrf.exe: wrf
+            regex:
+                - pattern: ^vasp($|[._-].*)
+                  program: vasp
+                - pattern: ^cp2k(\..*)?$
+                  program: cp2k
+                - pattern: ^(lmp|lammps).*
+                  program: lammps
+                - pattern: ^(gmx|gmx_mpi|mdrun|mdrun_mpi)$
+                  program: gromacs
+                - pattern: ^(python|python[0-9.]*|pypy[0-9]*)$
+                  program: python
+                - pattern: ^(R|Rscript)$
+                  program: r
+                - pattern: ^(wannier90|postw90)(\..*)?$
+                  program: wannier90
+    slurm_global:
+        enabled: false
+        interval: 1m0s
+        timeout: 15s
+        scontrol: scontrol
+        squeue: squeue
+        include_jobs: true
+        include_nodes: true
+        states:
+            - RUNNING
+            - PENDING
+            - COMPLETING
+            - CONFIGURING
+    slurm_acct:
+        enabled: false
+        interval: 5m0s
+        timeout: 30s
+        sacct: sacct
+        since: 24h
+        include_states:
+            - OUT_OF_MEMORY
+            - OOM
+            - FAILED
+            - CANCELLED
+    users:
+        enabled: true
+        interval: 5m0s
+        timeout: 10s
+        collect_login_sessions: true
+        collect_zombie_processes: false
+    gpfs:
+        enabled: false
+        interval: 1m0s
+        timeout: 10s

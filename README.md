@@ -893,6 +893,50 @@ node_ext_slurm_job_gpu_processes{job_id="12345",uuid="GPU-xxx",user="alice"}
 - ECC、XID、NVLink、MIG、profiling 指标后续需要 DCGM/hostengine 模式或额外命令支持。
 - 没有 `nvidia-smi` 时只会导致该 collector `up=0`。
 
+## oom collector
+
+节点侧 collector，默认关闭。用于从内核日志里统计最近窗口内的 OOM 事件。
+
+配置：
+
+```yaml
+oom:
+  enabled: false
+  interval: 300s
+  timeout: 10s
+  sources:
+    - journal
+    - dmesg
+  journal_command: "journalctl"
+  dmesg_command: "dmesg"
+  since: "10m"
+  include_messages: false
+  max_messages: 20
+```
+
+参数：
+
+- `sources`：按顺序尝试日志来源，支持 `journal` 和 `dmesg`。
+- `since`：`journalctl --since` 的时间窗口，例如 `10m`。
+- `include_messages`：是否输出 OOM 事件 info 指标，默认关闭，避免高基数。
+- `max_messages`：开启 `include_messages` 后最多输出多少条事件。
+
+采集内容：
+
+```text
+node_ext_oom_events_window{source="journal"}
+node_ext_oom_kill_events_window{source="journal"}
+node_ext_oom_cgroup_events_window{source="journal"}
+node_ext_oom_last_event_timestamp{source="journal"}
+node_ext_oom_source_up{source="journal"}
+```
+
+说明：
+
+- 这些指标是“窗口内数量”，不是严格单调递增 counter。
+- `journalctl` 或 `dmesg` 可能受权限限制，所以默认关闭；需要时在节点上确认命令权限后再开启。
+- Slurm 作业级 OOM 已由 cluster 侧 `slurm_acct` 负责。
+
 ## accelerator_custom
 
 配置：
@@ -1141,6 +1185,95 @@ Slurm 通常会使用 cgroup 管理 job 或 step 的 CPU、内存、设备等资
 - 采网卡级带宽 + 作业进程资源：当前版本已经能给节点网卡级网络和作业进程 CPU/内存/IO，网络归因后续单独做。
 
 因此 README 中的 `node_ext_slurm_job_process_network_metrics_supported{method="procfs"} 0` 是明确告诉使用方：当前 procfs 方案不支持进程级网络带宽。
+
+## slurm_program collector
+
+节点侧 collector，默认启用。它把本节点 Slurm 作业进程识别为低基数的真实应用程序，例如 `vasp`、`gaussian`、`qe`、`gromacs`、`python`，避免 Grafana 里只看到 `bash`、`mpirun`、`slurmstepd`。
+
+配置：
+
+```yaml
+slurm_program:
+  enabled: true
+  interval: 60s
+  timeout: 10s
+  include_user_label: true
+  include_job_info: true
+  include_process_info: false
+  max_processes_per_job: 20
+  squeue: "squeue"
+  states:
+    - RUNNING
+    - COMPLETING
+  cgroup:
+    enabled: true
+    roots:
+      - /sys/fs/cgroup/system.slice/slurmstepd.scope
+      - /sys/fs/cgroup/slurm
+      - /sys/fs/cgroup
+    max_walk_depth: 10
+    job_dir_patterns:
+      - "job_([0-9]+)"
+      - "job([0-9]+)"
+      - "slurmstepd.*job_([0-9]+)"
+    proc_file_patterns:
+      - "step_*/user/task_*/cgroup.procs"
+      - "step_*/cgroup.procs"
+      - "cgroup.procs"
+      - "tasks"
+  rules:
+    ignore_bases:
+      - bash
+      - slurmstepd
+      - srun
+      - mpirun
+    exact:
+      vasp_std: vasp
+      g16: gaussian
+      pw.x: qe
+      python3: python
+    regex:
+      - pattern: "^vasp($|[._-].*)"
+        program: "vasp"
+```
+
+识别逻辑：
+
+- 优先从 Slurm cgroup 的 `cgroup.procs/tasks` 定位 job -> pid。
+- cgroup 无结果时，回退扫描 `/proc/<pid>/environ` 中的 `SLURM_JOB_ID`。
+- 对每个 PID 读取 `/proc/<pid>/exe`、`cmdline`、`comm`。
+- 跳过 `ignore_bases` 中的包装进程。
+- 先按 `rules.exact` 精确映射，再按 `rules.regex` 正则映射。
+- 解释器类作业默认归为 `python/r/java/matlab`，不把脚本名放入 `program` 标签。
+
+采集内容：
+
+```text
+node_ext_slurm_program_jobs{program="vasp",user="alice",state="running"}
+node_ext_slurm_program_processes{program="vasp",user="alice",state="running"}
+node_ext_slurm_program_job_info{job_id="12345",program="vasp",user="alice",state="running"}
+node_ext_slurm_program_job_processes{job_id="12345",program="vasp",user="alice",state="running"}
+node_ext_slurm_program_jobs_discovered
+```
+
+可选高基数指标：
+
+```text
+node_ext_slurm_program_process_info{job_id="12345",pid="2345",program="vasp",command="vasp_std"}
+```
+
+说明：
+
+- `include_process_info` 默认关闭，避免 pid/command 标签带来高基数。
+- `rules.exact`、`rules.regex`、`rules.ignore_bases` 都可以在 YAML 中扩展，适配本集群软件栈。
+- 当前版本不扫提交脚本、不查 `scontrol show job`，后续可以作为可选 fallback 加入。
+- 残留任务进程可用它和 cluster 侧 Slurm 状态组合判断：
+
+```promql
+node_ext_slurm_program_job_processes > 0
+unless on(job_id)
+cluster_ext_slurm_job_state{state="running"} == 1
+```
 
 ## slurm_global collector
 
