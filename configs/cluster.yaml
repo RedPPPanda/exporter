@@ -134,6 +134,41 @@ collectors:
         interval: 30s
         timeout: 5s
         prefer: auto
+    edac:
+        enabled: false
+        interval: 5m0s
+        timeout: 5s
+    pcie_aer:
+        enabled: false
+        interval: 5m0s
+        timeout: 10s
+        roots:
+            - /sys/devices
+        max_walk_depth: 12
+    netdev_stats:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^cni.*
+            - ^flannel.*
+            - ^br-.*
+            - ^virbr.*
+            - ^tap.*
+            - ^tun.*
+            - ^wg.*
+        include_stats:
+            - rx_errors
+            - tx_errors
+            - rx_dropped
+            - tx_dropped
+            - rx_crc_errors
+            - rx_frame_errors
+            - tx_carrier_errors
+            - collisions
     nvidia:
         enabled: false
         interval: 30s
@@ -215,6 +250,17 @@ collectors:
             - PENDING
             - COMPLETING
             - CONFIGURING
+    slurm_acct:
+        enabled: true
+        interval: 5m0s
+        timeout: 30s
+        sacct: sacct
+        since: 24h
+        include_states:
+            - OUT_OF_MEMORY
+            - OOM
+            - FAILED
+            - CANCELLED
     users:
         enabled: false
         interval: 5m0s

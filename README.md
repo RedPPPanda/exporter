@@ -9,8 +9,8 @@
 
 ## 当前能力
 
-- 节点侧 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、本机 Slurm 进程、用户登录、GPFS 预留。
-- 集群侧 collector：Slurm 全局 job/node 状态，GPFS 预留。
+- 节点侧 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、EDAC、PCIe AER、可选 netdev sysfs statistics、NVIDIA GPU、IPMI、本机 Slurm 进程、用户登录、GPFS 预留。
+- 集群侧 collector：Slurm 全局 job/node 状态、Slurm accounting OOM 查询、GPFS 预留。
 - 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
 - Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
 - 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
@@ -711,13 +711,115 @@ ib:
 ```text
 node_ext_ib_port_up{hca="mlx5_0",port="1",netdev="ib0"} 1
 node_ext_ib_port_info{hca="mlx5_0",port="1",netdev="ib0",state="ACTIVE",phys_state="LinkUp",rate="100 Gb/sec"} 1
+node_ext_ib_port_state_id{hca="mlx5_0",port="1",netdev="ib0"} 4
+node_ext_ib_port_physical_state_id{hca="mlx5_0",port="1",netdev="ib0"} 5
+node_ext_ib_port_rcv_errors_total{hca="mlx5_0",port="1",netdev="ib0"} 0
+node_ext_ib_port_link_down_total{hca="mlx5_0",port="1",netdev="ib0"} 0
+node_ext_ib_port_symbol_error_total{hca="mlx5_0",port="1",netdev="ib0"} 0
 node_ext_ib_source{source="sysfs"} 1
 ```
 
 说明：
 
 - `ib_port_up=1` 表示端口处于 ACTIVE/UP 状态。
+- `ib_port_*_total` 来自 `/sys/class/infiniband/<hca>/ports/<port>/counters`，用于发现链路错误和端口抖动。
 - `ib_source` 表示本次采集使用的数据来源。
+
+## edac collector
+
+节点侧 collector，默认启用，低频读取内核 EDAC 计数。
+
+配置：
+
+```yaml
+edac:
+  enabled: true
+  interval: 300s
+  timeout: 5s
+```
+
+数据来源：
+
+```text
+/sys/devices/system/edac/mc/mc*
+```
+
+采集内容：
+
+```text
+node_ext_edac_memory_ce_count_total{mc="mc0",mc_name="Skylake Socket#0 IMC#0"}
+node_ext_edac_memory_ce_noinfo_count_total{mc="mc0",mc_name="Skylake Socket#0 IMC#0"}
+node_ext_edac_memory_ue_count_total{mc="mc0",mc_name="Skylake Socket#0 IMC#0"}
+node_ext_edac_memory_controllers_found
+```
+
+## pcie_aer collector
+
+节点侧 collector，默认启用，低频扫描 PCIe AER correctable error。
+
+配置：
+
+```yaml
+pcie_aer:
+  enabled: true
+  interval: 300s
+  timeout: 10s
+  roots:
+    - /sys/devices
+  max_walk_depth: 12
+```
+
+采集内容：
+
+```text
+node_ext_pcie_aer_correctable_total{bdf="0000:3b:00.0"}
+node_ext_pcie_aer_correctable_increase{bdf="0000:3b:00.0"}
+node_ext_pcie_aer_correctable_delta{bdf="0000:3b:00.0"}
+node_ext_pcie_aer_correctable_reset{bdf="0000:3b:00.0"}
+node_ext_pcie_aer_devices_found
+```
+
+说明：
+
+- `delta/increase/reset` 使用 exporter 内存缓存计算，进程重启后首次采集不会报增长。
+- `max_walk_depth` 用于限制 `/sys/devices` 遍历范围，避免扫描过深。
+
+## netdev_stats collector
+
+节点侧可选 collector，默认关闭。它读取 `/sys/class/net/<iface>/statistics/*`，适合补充驱动侧错误计数。
+
+配置：
+
+```yaml
+netdev_stats:
+  enabled: false
+  interval: 60s
+  timeout: 5s
+  exclude_interfaces:
+    - "^lo$"
+    - "^docker.*"
+    - "^veth.*"
+  include_stats:
+    - rx_errors
+    - tx_errors
+    - rx_dropped
+    - tx_dropped
+```
+
+采集内容：
+
+```text
+node_ext_netdev_stat_total{iface="eth0",stat="rx_errors",driver="mlx5_core",bdf="0000:3b:00.0"}
+node_ext_netdev_stat_increase{iface="eth0",stat="rx_errors",driver="mlx5_core",bdf="0000:3b:00.0"}
+node_ext_netdev_stat_delta{iface="eth0",stat="rx_errors",driver="mlx5_core",bdf="0000:3b:00.0"}
+node_ext_netdev_stat_reset{iface="eth0",stat="rx_errors",driver="mlx5_core",bdf="0000:3b:00.0"}
+node_ext_netdev_stats_interfaces_found
+```
+
+说明：
+
+- 默认关闭是为了控制指标数量。
+- `include_stats` 为空时会输出所有 sysfs statistics，不建议在大规模节点上直接开启。
 
 ## nvidia collector
 
@@ -1101,6 +1203,46 @@ cluster_ext_slurm_node_gres_info{node="gnode01",gres="gpu:v100:2"}
 - 该 collector 应只运行少量实例，避免每个计算节点都访问 Slurm controller。
 - 默认不查 `sacct`，避免 accounting 查询放大；历史成本、完成作业统计后续可以独立做低频 collector。
 - 残留任务进程判断建议用节点侧 `node_ext_slurm_job_processes` 和集群侧 `cluster_ext_slurm_job_state{state="running"}` 在 Prometheus 里组合。
+
+## slurm_acct collector
+
+该 collector 由 `cluster-metrics-exporter` 使用，默认在 `configs/cluster.yaml` 中启用；节点侧配置中默认关闭。它用于低频查询 Slurm accounting 里的 OOM 作业。
+
+配置：
+
+```yaml
+slurm_acct:
+  enabled: true
+  interval: 300s
+  timeout: 30s
+  sacct: "sacct"
+  since: "24h"
+  include_states:
+    - OUT_OF_MEMORY
+    - OOM
+    - FAILED
+    - CANCELLED
+```
+
+执行命令：
+
+```bash
+sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsable2 --noheader
+```
+
+采集内容：
+
+```text
+cluster_ext_slurm_oom_jobs_total
+cluster_ext_slurm_oom_job_info{job_id="12345",job_name="train",user="alice",state="out_of_memory",exit_code="0:125",nodes="gnode01"}
+cluster_ext_slurm_acct_query_window_seconds
+```
+
+说明：
+
+- `since` 支持 Go duration，例如 `24h`；也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
+- OOM 判定目前看 `State` 包含 `OOM/OUT_OF_MEMORY`，或 `ExitCode` 以 `137:` 开头。
+- 该 collector 不应部署在每个计算节点。
 
 ## users collector
 

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"node-metrics-exporter/internal/collector"
@@ -20,6 +21,8 @@ type Collector struct {
 type port struct {
 	hca, port, netdev, state, physState, rate string
 	up                                        float64
+	stateID, physStateID                      float64
+	rcvErrors, linkDowned, symbolErrors       float64
 }
 
 func New(cfg config.IBConfig) *Collector {
@@ -41,6 +44,21 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			metrics.Metric{Name: "ib_port_up", Labels: labels, Value: p.up},
 			metrics.Metric{Name: "ib_port_info", Labels: map[string]string{"hca": p.hca, "port": p.port, "netdev": p.netdev, "state": p.state, "phys_state": p.physState, "rate": p.rate}, Value: 1},
 		)
+		if p.stateID >= 0 {
+			out = append(out, metrics.Metric{Name: "ib_port_state_id", Labels: labels, Value: p.stateID})
+		}
+		if p.physStateID >= 0 {
+			out = append(out, metrics.Metric{Name: "ib_port_physical_state_id", Labels: labels, Value: p.physStateID})
+		}
+		if p.rcvErrors >= 0 {
+			out = append(out, metrics.Metric{Name: "ib_port_rcv_errors_total", Labels: labels, Value: p.rcvErrors})
+		}
+		if p.linkDowned >= 0 {
+			out = append(out, metrics.Metric{Name: "ib_port_link_down_total", Labels: labels, Value: p.linkDowned})
+		}
+		if p.symbolErrors >= 0 {
+			out = append(out, metrics.Metric{Name: "ib_port_symbol_error_total", Labels: labels, Value: p.symbolErrors})
+		}
 	}
 	return out, nil
 }
@@ -100,7 +118,16 @@ func fromSysfs() ([]port, error) {
 			state := readFirst(filepath.Join(portsDir, portID, "state"))
 			phys := readFirst(filepath.Join(portsDir, portID, "phys_state"))
 			rate := readFirst(filepath.Join(portsDir, portID, "rate"))
-			out = append(out, port{hca: hca, port: portID, netdev: firstNetdev(filepath.Join(base, hca, "device", "net")), state: state, physState: phys, rate: rate, up: upFromState(state)})
+			counterDir := filepath.Join(portsDir, portID, "counters")
+			out = append(out, port{
+				hca: hca, port: portID, netdev: firstNetdev(filepath.Join(base, hca, "device", "net")),
+				state: state, physState: phys, rate: rate, up: upFromState(state),
+				stateID:      leadingNumber(state),
+				physStateID:  leadingNumber(phys),
+				rcvErrors:    readCounter(filepath.Join(counterDir, "port_rcv_errors")),
+				linkDowned:   readCounter(filepath.Join(counterDir, "link_downed")),
+				symbolErrors: readCounter(filepath.Join(counterDir, "symbol_error")),
+			})
 		}
 	}
 	if len(out) == 0 {
@@ -130,7 +157,7 @@ func fromTools(ctx context.Context) ([]port, error) {
 				state = strings.TrimSpace(strings.TrimPrefix(line, "State:"))
 			}
 		}
-		out = append(out, port{hca: hca, port: "1", netdev: firstNetdev(filepath.Join("/sys/class/infiniband", hca, "device", "net")), state: state, up: upFromState(state)})
+		out = append(out, port{hca: hca, port: "1", netdev: firstNetdev(filepath.Join("/sys/class/infiniband", hca, "device", "net")), state: state, up: upFromState(state), stateID: -1, physStateID: -1, rcvErrors: -1, linkDowned: -1, symbolErrors: -1})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("no ibstat ports")
@@ -154,7 +181,7 @@ func fromNet() ([]port, error) {
 		if strings.ToLower(state) == "up" {
 			up = 1
 		}
-		out = append(out, port{hca: iface, port: "1", netdev: iface, state: state, physState: state, up: up})
+		out = append(out, port{hca: iface, port: "1", netdev: iface, state: state, physState: state, up: up, stateID: -1, physStateID: -1, rcvErrors: -1, linkDowned: -1, symbolErrors: -1})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("no ib netdev")
@@ -184,4 +211,24 @@ func upFromState(state string) float64 {
 		return 1
 	}
 	return 0
+}
+
+func leadingNumber(raw string) float64 {
+	fields := strings.Fields(strings.TrimSpace(strings.ReplaceAll(raw, ":", " ")))
+	if len(fields) == 0 {
+		return -1
+	}
+	value, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil {
+		return -1
+	}
+	return value
+}
+
+func readCounter(path string) float64 {
+	value, err := strconv.ParseFloat(readFirst(path), 64)
+	if err != nil {
+		return -1
+	}
+	return value
 }

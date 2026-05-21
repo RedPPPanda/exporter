@@ -68,11 +68,15 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("13. collectors.checks")
 		fmt.Println("14. collectors.services")
 		fmt.Println("15. collectors.ib")
-		fmt.Println("16. collectors.nvidia")
-		fmt.Println("17. collectors.ipmi")
-		fmt.Println("18. collectors.slurm")
-		fmt.Println("19. collectors.users")
-		fmt.Println("20. collectors.gpfs")
+		fmt.Println("16. collectors.edac")
+		fmt.Println("17. collectors.pcie_aer")
+		fmt.Println("18. collectors.netdev_stats")
+		fmt.Println("19. collectors.nvidia")
+		fmt.Println("20. collectors.ipmi")
+		fmt.Println("21. collectors.slurm")
+		fmt.Println("22. collectors.slurm_acct")
+		fmt.Println("23. collectors.users")
+		fmt.Println("24. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -110,14 +114,22 @@ func (ui *UI) mainMenu() error {
 		case "15":
 			ui.editIB()
 		case "16":
-			ui.editNVIDIA()
+			ui.editCollector("collectors.edac", &ui.cfg.Collectors.EDAC)
 		case "17":
-			ui.editIPMI()
+			ui.editPCIeAER()
 		case "18":
-			ui.editSlurm()
+			ui.editNetdevStats()
 		case "19":
-			ui.editUsers()
+			ui.editNVIDIA()
 		case "20":
+			ui.editIPMI()
+		case "21":
+			ui.editSlurm()
+		case "22":
+			ui.editSlurmAcct()
+		case "23":
+			ui.editUsers()
+		case "24":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -169,6 +181,51 @@ func (ui *UI) editIB() {
 		case "2":
 			ui.cfg.Collectors.IB.Prefer = ui.promptDefault("prefer (auto/sysfs/tools/net)", ui.cfg.Collectors.IB.Prefer)
 			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editPCIeAER() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.PCIeAER
+		fmt.Println("collectors.pcie_aer")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. roots")
+		fmt.Println("3. max_walk_depth:", c.MaxWalkDepth)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.pcie_aer", &c.CollectorConfig)
+		case "2":
+			ui.editStringList("roots", &c.Roots)
+		case "3":
+			c.MaxWalkDepth = int(ui.promptInt64("max_walk_depth", int64(c.MaxWalkDepth)))
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editNetdevStats() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.NetdevStats
+		fmt.Println("collectors.netdev_stats")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. exclude_interfaces")
+		fmt.Println("3. include_stats")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.netdev_stats", &c.CollectorConfig)
+		case "2":
+			ui.editStringList("exclude_interfaces", &c.ExcludeInterfaces)
+		case "3":
+			ui.editStringList("include_stats", &c.IncludeStats)
 		case "b":
 			return
 		}
@@ -605,6 +662,33 @@ func (ui *UI) editSlurmUserResolve() {
 		case "6":
 			r.UIDLookupCommand = ui.promptDefault("uid_lookup_command", r.UIDLookupCommand)
 			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmAcct() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.SlurmAcct
+		fmt.Println("collectors.slurm_acct")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. sacct:", c.Sacct)
+		fmt.Println("3. since:", c.Since)
+		fmt.Println("4. include_states")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.slurm_acct", &c.CollectorConfig)
+		case "2":
+			c.Sacct = ui.promptDefault("sacct", c.Sacct)
+			ui.dirty = true
+		case "3":
+			c.Since = ui.promptDefault("since", c.Since)
+			ui.dirty = true
+		case "4":
+			ui.editStringList("include_states", &c.IncludeStates)
 		case "b":
 			return
 		}

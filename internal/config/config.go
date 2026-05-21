@@ -68,11 +68,15 @@ type CollectorsConfig struct {
 	Checks      ChecksConfig        `yaml:"checks"`
 	Services    ServicesConfig      `yaml:"services"`
 	IB          IBConfig            `yaml:"ib"`
+	EDAC        CollectorConfig     `yaml:"edac"`
+	PCIeAER     PCIeAERConfig       `yaml:"pcie_aer"`
+	NetdevStats NetdevStatsConfig   `yaml:"netdev_stats"`
 	NVIDIA      NVIDIAConfig        `yaml:"nvidia"`
 	Accelerator CustomCommandConfig `yaml:"accelerator_custom"`
 	IPMI        IPMIConfig          `yaml:"ipmi"`
 	Slurm       SlurmConfig         `yaml:"slurm"`
 	SlurmGlobal SlurmGlobalConfig   `yaml:"slurm_global"`
+	SlurmAcct   SlurmAcctConfig     `yaml:"slurm_acct"`
 	Users       UsersConfig         `yaml:"users"`
 	GPFS        CollectorConfig     `yaml:"gpfs"`
 }
@@ -152,6 +156,18 @@ type IBConfig struct {
 	Prefer          string `yaml:"prefer"`
 }
 
+type PCIeAERConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Roots           []string `yaml:"roots"`
+	MaxWalkDepth    int      `yaml:"max_walk_depth"`
+}
+
+type NetdevStatsConfig struct {
+	CollectorConfig   `yaml:",inline"`
+	ExcludeInterfaces []string `yaml:"exclude_interfaces"`
+	IncludeStats      []string `yaml:"include_stats"`
+}
+
 type NVIDIAConfig struct {
 	CollectorConfig  `yaml:",inline"`
 	Command          string   `yaml:"command"`
@@ -220,6 +236,13 @@ type SlurmGlobalConfig struct {
 	States          []string `yaml:"states"`
 }
 
+type SlurmAcctConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Sacct           string   `yaml:"sacct"`
+	Since           string   `yaml:"since"`
+	IncludeStates   []string `yaml:"include_states"`
+}
+
 type UsersConfig struct {
 	CollectorConfig        `yaml:",inline"`
 	CollectLoginSessions   bool `yaml:"collect_login_sessions"`
@@ -244,6 +267,9 @@ func Default() Config {
 			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
 			Services:    ServicesConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
 			IB:          IBConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Prefer: "auto"},
+			EDAC:        CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{5 * time.Second}},
+			PCIeAER:     PCIeAERConfig{CollectorConfig: CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Roots: []string{"/sys/devices"}, MaxWalkDepth: 12},
+			NetdevStats: NetdevStatsConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^cni.*", "^flannel.*", "^br-.*", "^virbr.*", "^tap.*", "^tun.*", "^wg.*"}, IncludeStats: []string{"rx_errors", "tx_errors", "rx_dropped", "tx_dropped", "rx_crc_errors", "rx_frame_errors", "tx_carrier_errors", "collisions"}},
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(300*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
@@ -292,6 +318,12 @@ func Default() Config {
 				IncludeNodes:    true,
 				States:          []string{"RUNNING", "PENDING", "COMPLETING", "CONFIGURING"},
 			},
+			SlurmAcct: SlurmAcctConfig{
+				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{30 * time.Second}},
+				Sacct:           "sacct",
+				Since:           "24h",
+				IncludeStates:   []string{"OUT_OF_MEMORY", "OOM", "FAILED", "CANCELLED"},
+			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
 			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
@@ -315,6 +347,9 @@ func ClusterDefault() Config {
 	cfg.Collectors.Checks.CollectorConfig.Enabled = false
 	cfg.Collectors.Services.CollectorConfig.Enabled = false
 	cfg.Collectors.IB.CollectorConfig.Enabled = false
+	cfg.Collectors.EDAC.Enabled = false
+	cfg.Collectors.PCIeAER.CollectorConfig.Enabled = false
+	cfg.Collectors.NetdevStats.CollectorConfig.Enabled = false
 	cfg.Collectors.NVIDIA.CollectorConfig.Enabled = false
 	cfg.Collectors.Accelerator.CollectorConfig.Enabled = false
 	cfg.Collectors.IPMI.CollectorConfig.Enabled = false
@@ -322,6 +357,7 @@ func ClusterDefault() Config {
 	cfg.Collectors.Users.CollectorConfig.Enabled = false
 	cfg.Collectors.GPFS.Enabled = false
 	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
+	cfg.Collectors.SlurmAcct.CollectorConfig.Enabled = true
 	return cfg
 }
 
