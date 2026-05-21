@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -730,6 +731,8 @@ func (ui *UI) editSlurmProgram() {
 		fmt.Println("7. states")
 		fmt.Println("8. cgroup")
 		fmt.Println("9. rules.ignore_bases")
+		fmt.Println("10. rules.exact")
+		fmt.Println("11. rules.regex")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -755,6 +758,51 @@ func (ui *UI) editSlurmProgram() {
 			ui.editSlurmProgramCgroup()
 		case "9":
 			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+		case "10":
+			ui.editStringMap("rules.exact", &c.Rules.Exact)
+		case "11":
+			ui.editSlurmProgramRegexRules()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmProgramRegexRules() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.slurm_program.rules.regex")
+		for i, rule := range ui.cfg.Collectors.SlurmProgram.Rules.Regex {
+			fmt.Printf("%d. pattern=%s program=%s\n", i+1, rule.Pattern, rule.Program)
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			pattern := ui.prompt("pattern")
+			program := ui.prompt("program")
+			if pattern != "" && program != "" {
+				ui.cfg.Collectors.SlurmProgram.Rules.Regex = append(ui.cfg.Collectors.SlurmProgram.Rules.Regex, config.SlurmProgramRegexRule{Pattern: pattern, Program: program})
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.SlurmProgram.Rules.Regex))
+			if idx >= 0 {
+				rule := &ui.cfg.Collectors.SlurmProgram.Rules.Regex[idx]
+				rule.Pattern = ui.promptDefault("pattern", rule.Pattern)
+				rule.Program = ui.promptDefault("program", rule.Program)
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.SlurmProgram.Rules.Regex))
+			if idx >= 0 && ui.confirm("确认删除") {
+				rules := ui.cfg.Collectors.SlurmProgram.Rules.Regex
+				ui.cfg.Collectors.SlurmProgram.Rules.Regex = append(rules[:idx], rules[idx+1:]...)
+				ui.dirty = true
+			}
 		case "b":
 			return
 		}
@@ -904,6 +952,8 @@ func (ui *UI) editGPFSAPIInstance(idx int) {
 		fmt.Println("8. insecure_skip_verify:", inst.InsecureSkipVerify)
 		fmt.Println("9. node_key_separator:", inst.NodeKeySeparator)
 		fmt.Println("10. node_key_index:", inst.NodeKeyIndex)
+		fmt.Println("11. headers:", len(inst.Headers))
+		fmt.Println("12. query_groups:", len(inst.QueryGroups))
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -936,6 +986,10 @@ func (ui *UI) editGPFSAPIInstance(idx int) {
 		case "10":
 			inst.NodeKeyIndex = int(ui.promptInt64("node_key_index", int64(inst.NodeKeyIndex)))
 			ui.dirty = true
+		case "11":
+			ui.editStringMap("headers", &inst.Headers)
+		case "12":
+			ui.editStringGroups("query_groups", &inst.QueryGroups)
 		case "b":
 			return
 		}
@@ -1032,6 +1086,90 @@ func (ui *UI) editStringList(name string, values *[]string) {
 			idx := ui.promptIndex(len(*values))
 			if idx >= 0 && ui.confirm("确认删除") {
 				*values = append((*values)[:idx], (*values)[idx+1:]...)
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editStringMap(name string, values *map[string]string) {
+	if *values == nil {
+		*values = map[string]string{}
+	}
+	for {
+		ui.clear()
+		fmt.Println(name)
+		keys := sortedMapKeys(*values)
+		for i, key := range keys {
+			fmt.Printf("%d. %s=%s\n", i+1, key, (*values)[key])
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			key := ui.prompt("key")
+			if key != "" {
+				(*values)[key] = ui.prompt("value")
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(keys))
+			if idx >= 0 {
+				key := keys[idx]
+				newKey := ui.promptDefault("key", key)
+				newValue := ui.promptDefault("value", (*values)[key])
+				if newKey != key {
+					delete(*values, key)
+				}
+				(*values)[newKey] = newValue
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(keys))
+			if idx >= 0 && ui.confirm("确认删除") {
+				delete(*values, keys[idx])
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editStringGroups(name string, groups *[][]string) {
+	for {
+		ui.clear()
+		fmt.Println(name)
+		for i, group := range *groups {
+			fmt.Printf("%d. %s\n", i+1, strings.Join(group, ", "))
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			group := parseCSV(ui.prompt("comma-separated values"))
+			if len(group) > 0 {
+				*groups = append(*groups, group)
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(*groups))
+			if idx >= 0 {
+				(*groups)[idx] = parseCSV(ui.promptDefault("comma-separated values", strings.Join((*groups)[idx], ",")))
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(*groups))
+			if idx >= 0 && ui.confirm("确认删除") {
+				*groups = append((*groups)[:idx], (*groups)[idx+1:]...)
 				ui.dirty = true
 			}
 		case "b":
@@ -1214,4 +1352,24 @@ func redact(value string) string {
 		return ""
 	}
 	return "***"
+}
+
+func sortedMapKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func parseCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		value := strings.TrimSpace(part)
+		if value != "" {
+			out = append(out, value)
+		}
+	}
+	return out
 }

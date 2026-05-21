@@ -23,6 +23,7 @@ type Runner struct {
 type DiagnosticResult struct {
 	Collector string
 	Up        bool
+	Skipped   bool
 	Duration  time.Duration
 	Interval  time.Duration
 	Timeout   time.Duration
@@ -89,13 +90,23 @@ func (r *Runner) CollectOnce(ctx context.Context) {
 }
 
 func (r *Runner) Diagnose(ctx context.Context) []DiagnosticResult {
+	return r.DiagnoseOnly(ctx, nil)
+}
+
+func (r *Runner) DiagnoseOnly(ctx context.Context, only map[string]bool) []DiagnosticResult {
 	results := make([]DiagnosticResult, 0, len(r.collectors))
+	seen := map[string]bool{}
 	for i := range r.collectors {
 		reg := r.collectors[i]
+		name := reg.collector.Name()
+		if len(only) > 0 && !only[name] {
+			continue
+		}
+		seen[name] = true
 		tracer := NewCommandTracer()
 		start := time.Now()
 		result := DiagnosticResult{
-			Collector: reg.collector.Name(),
+			Collector: name,
 			Up:        true,
 			Interval:  reg.interval,
 			Timeout:   reg.timeout,
@@ -127,6 +138,16 @@ func (r *Runner) Diagnose(ctx context.Context) []DiagnosticResult {
 		result.Commands = tracer.Entries()
 		r.store.Status(reg.collector.Name(), result.Up, result.Duration, result.Errors)
 		results = append(results, result)
+	}
+	for name := range only {
+		if !seen[name] {
+			results = append(results, DiagnosticResult{
+				Collector: name,
+				Up:        false,
+				Skipped:   true,
+				Error:     fmt.Errorf("collector not registered or disabled"),
+			})
+		}
 	}
 	return results
 }

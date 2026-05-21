@@ -40,6 +40,7 @@ func Run(opts Options) {
 	configPath := flag.String("config", opts.DefaultConfigPath, "Path to exporter config file")
 	printMetrics := flag.Bool("print-metrics", false, "Collect once, print Prometheus metrics to stdout, and exit")
 	diagnose := flag.Bool("diagnose", false, "Collect once, print collector timing/command diagnostics to stderr, print metrics to stdout, and exit")
+	diagnoseCollectors := flag.String("diagnose-collector", "", "Comma-separated collector names to run with --diagnose, for example gpfs_api,nvidia")
 	diagnoseCommandOutput := flag.Bool("diagnose-command-output", false, "With --diagnose, include truncated raw command output in diagnostics")
 	configInit := flag.Bool("config-init", false, "Write default config to --config path and exit")
 	configCheck := flag.Bool("config-check", false, "Validate --config and exit")
@@ -105,7 +106,7 @@ func Run(opts Options) {
 		return
 	}
 	if *diagnose {
-		results := runner.Diagnose(context.Background())
+		results := runner.DiagnoseOnly(context.Background(), parseCollectorFilter(*diagnoseCollectors))
 		renderDiagnostics(os.Stderr, opts.Name, results, *diagnoseCommandOutput)
 		fmt.Print(store.Render())
 		return
@@ -164,6 +165,9 @@ func renderDiagnostics(w *os.File, name string, results []collector.DiagnosticRe
 		if !result.Up {
 			status = "down"
 		}
+		if result.Skipped {
+			status = "skipped"
+		}
 		fmt.Fprintf(w, "[collector] name=%s status=%s duration=%s interval=%s timeout=%s metrics=%d errors=%d commands=%d\n",
 			result.Collector, status, result.Duration, result.Interval, result.Timeout, result.Metrics, result.Errors, len(result.Commands))
 		if result.Error != nil {
@@ -186,6 +190,20 @@ func renderDiagnostics(w *os.File, name string, results []collector.DiagnosticRe
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "# prometheus metrics follow on stdout")
+}
+
+func parseCollectorFilter(raw string) map[string]bool {
+	out := map[string]bool{}
+	for _, part := range strings.Split(raw, ",") {
+		name := strings.TrimSpace(part)
+		if name != "" {
+			out[name] = true
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 func formatCommand(command string, args []string) string {

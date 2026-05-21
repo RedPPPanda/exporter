@@ -83,6 +83,13 @@ cluster-metrics-exporter: configs/cluster.yaml
 ./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose
 ```
 
+只诊断某一个或几个 collector：
+
+```bash
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose --diagnose-collector nvidia
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api,slurm_global
+```
+
 如果需要同时查看外部命令的原始输出，可以加 `--diagnose-command-output`，输出会按命令截断，避免终端刷屏：
 
 ```bash
@@ -1278,7 +1285,7 @@ node_ext_slurm_program_process_info{job_id="12345",pid="2345",program="vasp",com
 说明：
 
 - `include_process_info` 默认关闭，避免 pid/command 标签带来高基数。
-- `rules.exact`、`rules.regex`、`rules.ignore_bases` 都可以在 YAML 中扩展，适配本集群软件栈。
+- `rules.exact`、`rules.regex`、`rules.ignore_bases` 都可以在 YAML 或 `--config-ui` 中扩展，适配本集群软件栈。
 - 当前版本不扫提交脚本、不查 `scontrol show job`，后续可以作为可选 fallback 加入。
 - 残留任务进程可用它和 cluster 侧 Slurm 状态组合判断：
 
@@ -1529,6 +1536,7 @@ export GPFS_API_PASSWORD='your-password'
 ```
 
 `--diagnose` 会显示实际请求的 URL、耗时、返回字节数和错误；metrics 仍输出到 stdout。
+`headers` 和 `query_groups` 也可以通过 `--config-ui` 交互式编辑。
 
 ## gpfs collector
 
@@ -1564,6 +1572,7 @@ node_ext_exporter_collector_up{collector="nvidia"} 0
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | grep node_ext_node_filesystem_mount
 ./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics | grep cluster_ext_slurm
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose >/tmp/node.metrics
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api --diagnose-command-output
 ```
 
 后台服务验证：
