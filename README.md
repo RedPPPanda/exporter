@@ -76,6 +76,19 @@ cluster-metrics-exporter: configs/cluster.yaml
 ./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics
 ```
 
+诊断采集模式会实际执行一次所有已启用 collector，stderr 输出每个 collector 的耗时、指标数量、错误和外部命令列表，stdout 输出本次采集到的 Prometheus metrics：
+
+```bash
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose
+```
+
+如果需要同时查看外部命令的原始输出，可以加 `--diagnose-command-output`，输出会按命令截断，避免终端刷屏：
+
+```bash
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose --diagnose-command-output
+```
+
 配置工具模式：
 
 ```bash
@@ -1446,6 +1459,7 @@ node_ext_exporter_collector_up{collector="nvidia"} 0
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | head
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | grep node_ext_node_filesystem_mount
 ./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics | grep cluster_ext_slurm
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose >/tmp/node.metrics
 ```
 
 后台服务验证：

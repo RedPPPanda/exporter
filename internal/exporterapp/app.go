@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -37,6 +39,8 @@ func Run(opts Options) {
 
 	configPath := flag.String("config", opts.DefaultConfigPath, "Path to exporter config file")
 	printMetrics := flag.Bool("print-metrics", false, "Collect once, print Prometheus metrics to stdout, and exit")
+	diagnose := flag.Bool("diagnose", false, "Collect once, print collector timing/command diagnostics to stderr, print metrics to stdout, and exit")
+	diagnoseCommandOutput := flag.Bool("diagnose-command-output", false, "With --diagnose, include truncated raw command output in diagnostics")
 	configInit := flag.Bool("config-init", false, "Write default config to --config path and exit")
 	configCheck := flag.Bool("config-check", false, "Validate --config and exit")
 	configPrint := flag.Bool("config-print", false, "Print merged config and exit")
@@ -100,6 +104,12 @@ func Run(opts Options) {
 		fmt.Print(store.Render())
 		return
 	}
+	if *diagnose {
+		results := runner.Diagnose(context.Background())
+		renderDiagnostics(os.Stderr, opts.Name, results, *diagnoseCommandOutput)
+		fmt.Print(store.Render())
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -133,4 +143,70 @@ func Run(opts Options) {
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
 	}
+}
+
+func renderDiagnostics(w *os.File, name string, results []collector.DiagnosticResult, includeCommandOutput bool) {
+	totalDuration := time.Duration(0)
+	totalMetrics := 0
+	failed := 0
+	fmt.Fprintf(w, "# %s diagnostic report\n", name)
+	fmt.Fprintf(w, "# collectors=%d\n", len(results))
+	for _, result := range results {
+		totalDuration += result.Duration
+		totalMetrics += result.Metrics
+		if !result.Up {
+			failed++
+		}
+	}
+	fmt.Fprintf(w, "# total_duration=%s total_metrics=%d failed_collectors=%d\n\n", totalDuration, totalMetrics, failed)
+	for _, result := range results {
+		status := "up"
+		if !result.Up {
+			status = "down"
+		}
+		fmt.Fprintf(w, "[collector] name=%s status=%s duration=%s interval=%s timeout=%s metrics=%d errors=%d commands=%d\n",
+			result.Collector, status, result.Duration, result.Interval, result.Timeout, result.Metrics, result.Errors, len(result.Commands))
+		if result.Error != nil {
+			fmt.Fprintf(w, "  error: %v\n", result.Error)
+		}
+		for _, cmd := range result.Commands {
+			cmdStatus := "ok"
+			if cmd.Err != nil {
+				cmdStatus = "error"
+			}
+			fmt.Fprintf(w, "  command: %s status=%s duration=%s output_bytes=%d\n",
+				formatCommand(cmd.Command, cmd.Args), cmdStatus, cmd.Duration, len(cmd.Output))
+			if cmd.Err != nil {
+				fmt.Fprintf(w, "    error: %v\n", cmd.Err)
+			}
+			if includeCommandOutput && cmd.Output != "" {
+				fmt.Fprintf(w, "    output:\n%s\n", indent(truncate(cmd.Output, 4096), "      "))
+			}
+		}
+	}
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "# prometheus metrics follow on stdout")
+}
+
+func formatCommand(command string, args []string) string {
+	parts := []string{strconv.Quote(command)}
+	for _, arg := range args {
+		parts = append(parts, strconv.Quote(arg))
+	}
+	return strings.Join(parts, " ")
+}
+
+func truncate(value string, limit int) string {
+	if len(value) <= limit {
+		return strings.TrimRight(value, "\n")
+	}
+	return strings.TrimRight(value[:limit], "\n") + "\n... truncated ..."
+}
+
+func indent(value, prefix string) string {
+	lines := strings.Split(value, "\n")
+	for i := range lines {
+		lines[i] = prefix + lines[i]
+	}
+	return strings.Join(lines, "\n")
 }

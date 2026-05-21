@@ -7,15 +7,71 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
+	"time"
 )
 
+type commandTraceKey struct{}
+
+type CommandTraceEntry struct {
+	Command  string
+	Args     []string
+	Duration time.Duration
+	Output   string
+	Err      error
+}
+
+type CommandTracer struct {
+	mu      sync.Mutex
+	entries []CommandTraceEntry
+}
+
+func NewCommandTracer() *CommandTracer {
+	return &CommandTracer{}
+}
+
+func ContextWithCommandTracer(ctx context.Context, tracer *CommandTracer) context.Context {
+	return context.WithValue(ctx, commandTraceKey{}, tracer)
+}
+
+func (t *CommandTracer) Add(entry CommandTraceEntry) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.entries = append(t.entries, entry)
+}
+
+func (t *CommandTracer) Entries() []CommandTraceEntry {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]CommandTraceEntry, len(t.entries))
+	copy(out, t.entries)
+	return out
+}
+
 func RunCommand(ctx context.Context, name string, args ...string) (string, error) {
+	start := time.Now()
 	cmd := exec.CommandContext(ctx, name, args...)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	err := cmd.Run()
-	return out.String(), err
+	result := out.String()
+	if tracer, ok := ctx.Value(commandTraceKey{}).(*CommandTracer); ok {
+		tracer.Add(CommandTraceEntry{
+			Command:  name,
+			Args:     append([]string(nil), args...),
+			Duration: time.Since(start),
+			Output:   result,
+			Err:      err,
+		})
+	}
+	return result, err
 }
 
 func FieldsByLine(data string) [][]string {

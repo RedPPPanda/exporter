@@ -2,6 +2,7 @@ package collector
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"sync/atomic"
 	"time"
@@ -17,6 +18,18 @@ type Collector interface {
 type Runner struct {
 	store      *metrics.Store
 	collectors []registered
+}
+
+type DiagnosticResult struct {
+	Collector string
+	Up        bool
+	Duration  time.Duration
+	Interval  time.Duration
+	Timeout   time.Duration
+	Metrics   int
+	Errors    uint64
+	Error     error
+	Commands  []CommandTraceEntry
 }
 
 type registered struct {
@@ -75,6 +88,49 @@ func (r *Runner) CollectOnce(ctx context.Context) {
 	}
 }
 
+func (r *Runner) Diagnose(ctx context.Context) []DiagnosticResult {
+	results := make([]DiagnosticResult, 0, len(r.collectors))
+	for i := range r.collectors {
+		reg := r.collectors[i]
+		tracer := NewCommandTracer()
+		start := time.Now()
+		result := DiagnosticResult{
+			Collector: reg.collector.Name(),
+			Up:        true,
+			Interval:  reg.interval,
+			Timeout:   reg.timeout,
+		}
+		func() {
+			defer func() {
+				if rec := recover(); rec != nil {
+					result.Up = false
+					result.Error = logPanicError(rec)
+					atomic.AddUint64(&reg.errors, 1)
+					log.Printf("collector %s panic: %v", reg.collector.Name(), rec)
+				}
+			}()
+			collectCtx, cancel := context.WithTimeout(ContextWithCommandTracer(ctx, tracer), reg.timeout)
+			defer cancel()
+			ms, err := reg.collector.Collect(collectCtx)
+			if err != nil {
+				result.Up = false
+				result.Error = err
+				atomic.AddUint64(&reg.errors, 1)
+				log.Printf("collector %s failed: %v", reg.collector.Name(), err)
+				return
+			}
+			result.Metrics = len(ms)
+			r.store.Replace(reg.collector.Name(), ms)
+		}()
+		result.Duration = time.Since(start)
+		result.Errors = atomic.LoadUint64(&reg.errors)
+		result.Commands = tracer.Entries()
+		r.store.Status(reg.collector.Name(), result.Up, result.Duration, result.Errors)
+		results = append(results, result)
+	}
+	return results
+}
+
 func (r *Runner) loop(ctx context.Context, reg registered) {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
@@ -108,4 +164,16 @@ func (r *Runner) loop(ctx context.Context, reg registered) {
 			timer.Reset(reg.interval)
 		}
 	}
+}
+
+func logPanicError(rec any) error {
+	return panicError{value: rec}
+}
+
+type panicError struct {
+	value any
+}
+
+func (e panicError) Error() string {
+	return "panic: " + fmt.Sprint(e.value)
 }
