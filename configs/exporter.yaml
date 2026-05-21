@@ -233,6 +233,22 @@ collectors:
       uid_negative_cache_ttl: 5m
       uid_lookup_command: "getent"
 
+  # Disabled in node exporter. Use cluster-metrics-exporter on a management
+  # or login node for global Slurm job/node facts.
+  slurm_global:
+    enabled: false
+    interval: 60s
+    timeout: 15s
+    scontrol: "scontrol"
+    squeue: "squeue"
+    include_jobs: true
+    include_nodes: true
+    states:
+      - RUNNING
+      - PENDING
+      - COMPLETING
+      - CONFIGURING
+
   users:
     enabled: true
     interval: 300s

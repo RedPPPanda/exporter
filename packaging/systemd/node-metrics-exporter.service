@@ -6,7 +6,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-ExecStart=/usr/local/bin/node-metrics-exporter --config /etc/node-metrics-exporter/exporter.yaml
+ExecStart=/usr/local/bin/node-metrics-exporter --config /etc/node-metrics-exporter/node.yaml
 Restart=on-failure
 RestartSec=5s
 

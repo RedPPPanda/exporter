@@ -72,6 +72,7 @@ type CollectorsConfig struct {
 	Accelerator CustomCommandConfig `yaml:"accelerator_custom"`
 	IPMI        IPMIConfig          `yaml:"ipmi"`
 	Slurm       SlurmConfig         `yaml:"slurm"`
+	SlurmGlobal SlurmGlobalConfig   `yaml:"slurm_global"`
 	Users       UsersConfig         `yaml:"users"`
 	GPFS        CollectorConfig     `yaml:"gpfs"`
 }
@@ -210,6 +211,15 @@ type SlurmUserResolveConfig struct {
 	UIDLookupCommand    string   `yaml:"uid_lookup_command"`
 }
 
+type SlurmGlobalConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Scontrol        string   `yaml:"scontrol"`
+	Squeue          string   `yaml:"squeue"`
+	IncludeJobs     bool     `yaml:"include_jobs"`
+	IncludeNodes    bool     `yaml:"include_nodes"`
+	States          []string `yaml:"states"`
+}
+
 type UsersConfig struct {
 	CollectorConfig        `yaml:",inline"`
 	CollectLoginSessions   bool `yaml:"collect_login_sessions"`
@@ -274,10 +284,45 @@ func Default() Config {
 					UIDLookupCommand:    "getent",
 				},
 			},
+			SlurmGlobal: SlurmGlobalConfig{
+				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{15 * time.Second}},
+				Scontrol:        "scontrol",
+				Squeue:          "squeue",
+				IncludeJobs:     true,
+				IncludeNodes:    true,
+				States:          []string{"RUNNING", "PENDING", "COMPLETING", "CONFIGURING"},
+			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
 			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
 	}
+}
+
+func ClusterDefault() Config {
+	cfg := Default()
+	cfg.Server.Listen = ":9109"
+	cfg.Metrics.Prefix = "cluster_ext"
+	cfg.Collectors.System.CollectorConfig.Enabled = false
+	cfg.Collectors.Network.CollectorConfig.Enabled = false
+	cfg.Collectors.Diskstats.CollectorConfig.Enabled = false
+	cfg.Collectors.Pressure.CollectorConfig.Enabled = false
+	cfg.Collectors.VMStat.CollectorConfig.Enabled = false
+	cfg.Collectors.Sockstat.Enabled = false
+	cfg.Collectors.Ethtool.CollectorConfig.Enabled = false
+	cfg.Collectors.Netstat.CollectorConfig.Enabled = false
+	cfg.Collectors.Textfile.CollectorConfig.Enabled = false
+	cfg.Collectors.Filesystem.CollectorConfig.Enabled = false
+	cfg.Collectors.Checks.CollectorConfig.Enabled = false
+	cfg.Collectors.Services.CollectorConfig.Enabled = false
+	cfg.Collectors.IB.CollectorConfig.Enabled = false
+	cfg.Collectors.NVIDIA.CollectorConfig.Enabled = false
+	cfg.Collectors.Accelerator.CollectorConfig.Enabled = false
+	cfg.Collectors.IPMI.CollectorConfig.Enabled = false
+	cfg.Collectors.Slurm.CollectorConfig.Enabled = false
+	cfg.Collectors.Users.CollectorConfig.Enabled = false
+	cfg.Collectors.GPFS.Enabled = false
+	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
+	return cfg
 }
 
 func enabled(interval, timeout time.Duration) CollectorConfig {
@@ -285,7 +330,11 @@ func enabled(interval, timeout time.Duration) CollectorConfig {
 }
 
 func Load(path string) (Config, error) {
-	cfg := Default()
+	return LoadWithDefault(path, Default())
+}
+
+func LoadWithDefault(path string, defaults Config) (Config, error) {
+	cfg := defaults
 	data, err := os.ReadFile(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -345,12 +394,16 @@ func SaveWithBackup(path string, cfg Config) (string, error) {
 }
 
 func WriteDefault(path string, overwrite bool) error {
+	return WriteConfig(path, Default(), overwrite)
+}
+
+func WriteConfig(path string, cfg Config, overwrite bool) error {
 	if !overwrite {
 		if _, err := os.Stat(path); err == nil {
 			return fmt.Errorf("config already exists: %s", path)
 		}
 	}
-	return Save(path, Default())
+	return Save(path, cfg)
 }
 
 func ToYAML(cfg Config) ([]byte, error) {

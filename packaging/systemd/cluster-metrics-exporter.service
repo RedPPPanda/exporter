@@ -1,0 +1,14 @@
+[Unit]
+Description=Cluster Metrics Exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+ExecStart=/usr/local/bin/cluster-metrics-exporter --config /etc/node-metrics-exporter/cluster.yaml
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -1,12 +1,16 @@
-# Node Metrics Exporter
+# Node / Cluster Metrics Exporter
 
-面向 Rocky Linux / Ubuntu 计算节点的 Prometheus exporter。设计目标是“每个节点部署一个 exporter，只做基础数据采集”，不在 exporter 内做 TOP、趋势、汇总分析或告警判断。
+面向 Rocky Linux / Ubuntu HPC 集群的 Prometheus exporter。仓库提供两个二进制：
 
-默认指标前缀是 `node_ext`，可以通过 `configs/exporter.yaml` 里的 `metrics.prefix` 修改，避免和已有 `hpc_*` 等指标命名冲突。
+- `node-metrics-exporter`：部署在每个计算节点，只采集本机事实，默认前缀 `node_ext`。
+- `cluster-metrics-exporter`：部署在管理节点、登录节点或 Slurm controller 附近，采集集群全局事实，默认前缀 `cluster_ext`。
+
+设计目标是 exporter 只做基础数据采集和轻量标准化，不在 exporter 内做 TOP、趋势、汇总分析或告警判断。这些逻辑优先放到 Prometheus recording rules、Grafana 或后续服务端逻辑里。
 
 ## 当前能力
 
-- 独立 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、Slurm、用户登录、GPFS 预留。
+- 节点侧 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、NVIDIA GPU、IPMI、本机 Slurm 进程、用户登录、GPFS 预留。
+- 集群侧 collector：Slurm 全局 job/node 状态，GPFS 预留。
 - 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
 - Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
 - 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
@@ -24,6 +28,7 @@ make build
 
 ```text
 bin/node-metrics-exporter
+bin/cluster-metrics-exporter
 ```
 
 Linux amd64 静态二进制：
@@ -36,6 +41,7 @@ make build-linux
 
 ```text
 dist/node-metrics-exporter-linux-amd64
+dist/cluster-metrics-exporter-linux-amd64
 dist/sha256sums.txt
 ```
 
@@ -50,13 +56,15 @@ sha256sum -c dist/sha256sums.txt
 前台运行 HTTP exporter：
 
 ```bash
-./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml
 ```
 
 不指定配置文件时，默认尝试读取：
 
 ```text
-configs/exporter.yaml
+node-metrics-exporter: configs/node.yaml
+cluster-metrics-exporter: configs/cluster.yaml
 ```
 
 如果该文件不存在，会使用程序内置默认配置启动。
@@ -64,26 +72,28 @@ configs/exporter.yaml
 一次性采集并打印所有指标，然后退出：
 
 ```bash
-./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml --print-metrics
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics
 ```
 
 配置工具模式：
 
 ```bash
 # 生成默认配置。目标文件已存在时会拒绝覆盖
-./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-init
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-init
+./dist/cluster-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/cluster.yaml --config-init
 
 # 校验配置
-./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-check
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-check
 
 # 打印合并后的配置
-./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-print
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-print
 
 # 进入交互式配置菜单，不启动 HTTP 服务，不占用端口
-./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-ui
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-ui
 
 # 使用 $EDITOR 直接编辑 YAML，退出编辑器后自动校验
-./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/exporter.yaml --config-edit
+./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-edit
 ```
 
 `--config-ui` 保存时会先备份原文件，备份文件格式类似：
@@ -97,17 +107,48 @@ configs/exporter.yaml
 ```text
 http://localhost:9108/metrics
 http://localhost:9108/healthz
+http://localhost:9109/metrics
+http://localhost:9109/healthz
 ```
+
+## 节点侧和集群侧职责
+
+节点侧适合采集低成本、本机可观测的数据：
+
+- `/proc`、`/sys`、`statfs`、本机 systemd、本机 IPMI、本机 GPU。
+- 当前节点上的 Slurm job/process 事实，例如 PID、CPU、RSS、IO、GPU 显存。
+- 本机挂载是否存在、关键文件是否变化。
+
+集群侧适合采集全局、权威、容易对控制面造成压力的数据：
+
+- Slurm 全局 job 列表、job state、job 用户、partition、申请 CPU/内存/GRES。
+- Slurm 全局 node 状态。
+- 后续 GPFS 全局状态、用户静态信息、accounting/cost 原始事实。
+
+残留任务进程建议通过 Prometheus 组合判断：节点侧输出“本机还有 job_id 的进程”，集群侧输出“Slurm 当前认为哪些 job 正在运行”。例如：
+
+```promql
+node_ext_slurm_job_processes > 0
+unless on(job_id)
+cluster_ext_slurm_job_state{state="running"} == 1
+```
+
+为了减少瞬时误报，可以在告警规则里加时间窗口，例如持续 5 分钟再报警。
 
 ## systemd 安装
 
 ```bash
 sudo install -m 0755 dist/node-metrics-exporter-linux-amd64 /usr/local/bin/node-metrics-exporter
+sudo install -m 0755 dist/cluster-metrics-exporter-linux-amd64 /usr/local/bin/cluster-metrics-exporter
 sudo mkdir -p /etc/node-metrics-exporter
-sudo install -m 0644 configs/exporter.yaml /etc/node-metrics-exporter/exporter.yaml
+sudo install -m 0644 configs/node.yaml /etc/node-metrics-exporter/node.yaml
+sudo install -m 0644 configs/cluster.yaml /etc/node-metrics-exporter/cluster.yaml
 sudo install -m 0644 packaging/systemd/node-metrics-exporter.service /etc/systemd/system/node-metrics-exporter.service
+sudo install -m 0644 packaging/systemd/cluster-metrics-exporter.service /etc/systemd/system/cluster-metrics-exporter.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now node-metrics-exporter
+# 在管理节点或登录节点启用：
+sudo systemctl enable --now cluster-metrics-exporter
 ```
 
 ## Prometheus 示例
@@ -118,6 +159,11 @@ sudo systemctl enable --now node-metrics-exporter
     - targets:
         - node01:9108
         - node02:9108
+
+- job_name: cluster-metrics-exporter
+  static_configs:
+    - targets:
+        - mgmt01:9109
 ```
 
 ## 配置总览
@@ -125,7 +171,8 @@ sudo systemctl enable --now node-metrics-exporter
 完整配置文件在：
 
 ```text
-configs/exporter.yaml
+configs/node.yaml
+configs/cluster.yaml
 ```
 
 ### server
@@ -993,6 +1040,68 @@ Slurm 通常会使用 cgroup 管理 job 或 step 的 CPU、内存、设备等资
 
 因此 README 中的 `node_ext_slurm_job_process_network_metrics_supported{method="procfs"} 0` 是明确告诉使用方：当前 procfs 方案不支持进程级网络带宽。
 
+## slurm_global collector
+
+该 collector 由 `cluster-metrics-exporter` 使用，默认在 `configs/cluster.yaml` 中启用；节点侧配置中默认关闭。
+
+配置：
+
+```yaml
+slurm_global:
+  enabled: true
+  interval: 60s
+  timeout: 15s
+  scontrol: "scontrol"
+  squeue: "squeue"
+  include_jobs: true
+  include_nodes: true
+  states:
+    - RUNNING
+    - PENDING
+    - COMPLETING
+    - CONFIGURING
+```
+
+参数：
+
+- `squeue`：全局 job 状态来源。
+- `scontrol`：全局 node 状态来源。
+- `include_jobs`：是否采集全局 job 列表。
+- `include_nodes`：是否采集 Slurm node 状态。
+- `states`：要从 `squeue` 查询的 job 状态列表，默认只查常用活动状态，避免把历史完成作业拉进 exporter。
+
+执行命令：
+
+```bash
+squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
+scontrol show nodes
+```
+
+采集内容：
+
+```text
+cluster_ext_slurm_job_info{job_id="12345",user="alice",state="running",partition="gpu",reason="node01"}
+cluster_ext_slurm_job_state{job_id="12345",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_nodes_requested{job_id="12345",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_cpus_requested{job_id="12345",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_gres_info{job_id="12345",user="alice",state="running",partition="gpu",gres="gpu:1"}
+cluster_ext_slurm_jobs{state="running",partition="gpu"}
+cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
+cluster_ext_slurm_node_state{node="gnode01",state="allocated"}
+cluster_ext_slurm_node_cpus_total{node="gnode01"}
+cluster_ext_slurm_node_cpus_allocated{node="gnode01"}
+cluster_ext_slurm_node_memory_total_megabytes{node="gnode01"}
+cluster_ext_slurm_node_memory_allocated_megabytes{node="gnode01"}
+cluster_ext_slurm_node_gres_info{node="gnode01",gres="gpu:v100:2"}
+```
+
+说明：
+
+- 该 collector 应只运行少量实例，避免每个计算节点都访问 Slurm controller。
+- 默认不查 `sacct`，避免 accounting 查询放大；历史成本、完成作业统计后续可以独立做低频 collector。
+- 残留任务进程判断建议用节点侧 `node_ext_slurm_job_processes` 和集群侧 `cluster_ext_slurm_job_state{state="running"}` 在 Prometheus 里组合。
+
 ## users collector
 
 配置：
@@ -1059,15 +1168,15 @@ node_ext_exporter_collector_up{collector="nvidia"} 0
 ## 快速验证
 
 ```bash
-./dist/node-metrics-exporter-linux-amd64 --print-metrics | head
-./dist/node-metrics-exporter-linux-amd64 --print-metrics | grep node_ext_node_filesystem_mount
-./dist/node-metrics-exporter-linux-amd64 --print-metrics | grep node_ext_slurm
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | head
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | grep node_ext_node_filesystem_mount
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics | grep cluster_ext_slurm
 ```
 
 后台服务验证：
 
 ```bash
-./dist/node-metrics-exporter-linux-amd64 --config configs/exporter.yaml
+./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml
 curl http://127.0.0.1:9108/healthz
 curl http://127.0.0.1:9108/metrics | head
 ```

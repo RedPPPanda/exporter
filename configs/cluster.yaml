@@ -1,0 +1,227 @@
+server:
+    listen: :9109
+    metrics_path: /metrics
+metrics:
+    prefix: cluster_ext
+collectors:
+    system:
+        enabled: false
+        interval: 10s
+        timeout: 3s
+    network:
+        enabled: false
+        interval: 10s
+        timeout: 3s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^br-.*
+    diskstats:
+        enabled: false
+        interval: 30s
+        timeout: 3s
+        include_devices: []
+        exclude_devices:
+            - ^loop.*
+            - ^ram.*
+            - ^dm-.*
+    pressure:
+        enabled: false
+        interval: 30s
+        timeout: 3s
+        resources:
+            - cpu
+            - memory
+            - io
+    vmstat:
+        enabled: false
+        interval: 30s
+        timeout: 3s
+        fields:
+            - pgmajfault
+            - pswpin
+            - pswpout
+            - oom_kill
+            - allocstall_normal
+            - pgscan_kswapd
+            - pgsteal_kswapd
+    sockstat:
+        enabled: false
+        interval: 30s
+        timeout: 3s
+    ethtool:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        exclude_interfaces:
+            - ^lo$
+            - ^docker.*
+            - ^veth.*
+            - ^br-.*
+        collect_stats: false
+        include_stats: []
+        command: ethtool
+    netstat:
+        enabled: false
+        interval: 30s
+        timeout: 3s
+        fields:
+            - Tcp_RetransSegs
+            - Tcp_InSegs
+            - Tcp_OutSegs
+            - Tcp_CurrEstab
+            - Ip_InDiscards
+            - Ip_OutDiscards
+    textfile:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        directories:
+            - /var/lib/node_exporter/textfile_collector
+        max_file_size_bytes: 1048576
+        include_metrics: []
+        exclude_metrics: []
+    filesystem:
+        enabled: false
+        interval: 30s
+        timeout: 5s
+        exclude_fstypes:
+            - tmpfs
+            - devtmpfs
+            - overlay
+            - squashfs
+            - proc
+            - sysfs
+            - cgroup
+            - cgroup2
+            - devpts
+            - securityfs
+            - debugfs
+            - tracefs
+            - bpf
+            - pstore
+            - efivarfs
+            - configfs
+            - fusectl
+            - mqueue
+            - hugetlbfs
+            - autofs
+            - binfmt_misc
+            - rpc_pipefs
+        exclude_mountpoints:
+            - ^/run
+            - ^/var/lib/docker
+            - ^/sys/fs/cgroup
+        expected_mountpoints: []
+        health_check_mountpoints: []
+        check_all_mounts_health: false
+    checks:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        files: []
+    services:
+        enabled: false
+        interval: 1m0s
+        timeout: 5s
+        names:
+            - gpfs.service
+            - slurmd.service
+            - munge.service
+    ib:
+        enabled: false
+        interval: 30s
+        timeout: 5s
+        prefer: auto
+    nvidia:
+        enabled: false
+        interval: 30s
+        timeout: 10s
+        command: nvidia-smi
+        profile: extended
+        collect_processes: true
+        include_user_label: true
+        uid_lookup_command: getent
+        uid_cache_ttl: 12h0m0s
+    accelerator_custom:
+        enabled: false
+        interval: 30s
+        timeout: 5s
+        command: ""
+        parser: reserved
+        labels: {}
+    ipmi:
+        enabled: false
+        interval: 5m0s
+        timeout: 15s
+        command: ipmitool
+        mode: sensor
+        include_sensors:
+            - .*Temp.*
+            - .*Fan.*
+            - .*Power.*
+            - .*Volt.*
+        exclude_sensors: []
+    slurm:
+        enabled: false
+        interval: 30s
+        timeout: 10s
+        scontrol: scontrol
+        squeue: squeue
+        node_name: ""
+        collect_processes: true
+        include_user_label: true
+        process_discovery:
+            methods:
+                - cgroup
+                - environ
+        cgroup:
+            enabled: true
+            roots:
+                - /sys/fs/cgroup/system.slice/slurmstepd.scope
+                - /sys/fs/cgroup/slurm
+                - /sys/fs/cgroup
+            max_walk_depth: 10
+            job_dir_patterns:
+                - job_([0-9]+)
+                - job([0-9]+)
+                - slurmstepd.*job_([0-9]+)
+            proc_file_patterns:
+                - step_*/user/task_*/cgroup.procs
+                - step_*/cgroup.procs
+                - cgroup.procs
+                - tasks
+            memory_current_files:
+                - memory.current
+                - memory.usage_in_bytes
+        user_resolve:
+            enabled: true
+            refresh_interval: 5m0s
+            job_user_cache_ttl: 1h0m0s
+            uid_cache_ttl: 12h0m0s
+            uid_negative_cache_ttl: 5m0s
+            uid_lookup_command: getent
+    slurm_global:
+        enabled: true
+        interval: 1m0s
+        timeout: 15s
+        scontrol: scontrol
+        squeue: squeue
+        include_jobs: true
+        include_nodes: true
+        states:
+            - RUNNING
+            - PENDING
+            - COMPLETING
+            - CONFIGURING
+    users:
+        enabled: false
+        interval: 5m0s
+        timeout: 10s
+        collect_login_sessions: true
+        collect_zombie_processes: false
+    gpfs:
+        enabled: false
+        interval: 1m0s
+        timeout: 10s
