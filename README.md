@@ -9,8 +9,8 @@
 
 ## 当前能力
 
-- 节点侧 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、EDAC、PCIe AER、可选 netdev sysfs statistics、NVIDIA GPU、IPMI、本机 Slurm 进程、用户登录、GPFS 预留。
-- 集群侧 collector：Slurm 全局 job/node 状态、Slurm accounting OOM 查询、GPFS 预留。
+- 节点侧 collector：系统、网络、磁盘、PSI、vmstat、sockstat、精简 ethtool、netstat、textfile、文件系统、文件检查、systemd 服务、InfiniBand、EDAC、PCIe AER、可选 netdev sysfs statistics、NVIDIA GPU、IPMI、本机 Slurm 进程、用户登录、本机 GPFS 挂载事实。
+- 集群侧 collector：Slurm 全局 job/node 状态、Slurm accounting OOM 查询、GPFS perfmon API IO 指标。
 - 每个 collector 有独立的 `enabled`、`interval`、`timeout`。
 - Prometheus 抓取 `/metrics` 时只返回缓存值，不在抓取路径里执行慢命令。
 - 某个 collector 失败不会影响 exporter 主进程，也不会影响其他 collector。
@@ -136,7 +136,7 @@ http://localhost:9109/healthz
 
 - Slurm 全局 job 列表、job state、job 用户、partition、申请 CPU/内存/GRES。
 - Slurm 全局 node 状态。
-- 后续 GPFS 全局状态、用户静态信息、accounting/cost 原始事实。
+- GPFS perfmon API、用户静态信息、accounting/cost 原始事实。
 
 残留任务进程建议通过 Prometheus 组合判断：节点侧输出“本机还有 job_id 的进程”，集群侧输出“Slurm 当前认为哪些 job 正在运行”。例如：
 
@@ -1425,6 +1425,110 @@ node_ext_user_zombie_processes_total
 - 不输出用户名 label。
 - 不做长期未登录用户判断。
 - LDAP/SSSD 集群里的用户状态应从 LDAP、登录节点审计日志或 Slurm accounting 侧统一判断。
+
+## gpfs_api collector
+
+`gpfs_api` 是集群侧 collector，适合放在 `cluster-metrics-exporter` 上运行。它通过 IBM Spectrum Scale / GPFS perfmon REST API 获取集群级和节点级 IO 指标，逻辑来自 `example/gpfs_api_textfile_*.py`，但已改为 Go 原生采集，不再依赖 Python textfile。
+
+配置：
+
+```yaml
+gpfs_api:
+  enabled: false
+  interval: 30s
+  timeout: 20s
+  instances:
+    - name: default
+      base_url: https://127.0.0.1:443/scalemgmt/v2/perfmon/data
+      username: ""
+      password: ""
+      username_env: GPFS_API_USER
+      password_env: GPFS_API_PASSWORD
+      bucket_size: 30
+      insecure_skip_verify: true
+      node_key_separator: "|"
+      node_key_index: 0
+      headers: {}
+      query_groups: []
+  metric_names:
+    read_ops: gpfs_nsdds_read_ops
+    write_ops: gpfs_nsdds_write_ops
+    bytes_read: gpfs_nsdds_bytes_read
+    bytes_written: gpfs_nsdds_bytes_written
+    queue_wait_read: gpfs_nsdds_tot_queue_wait_rd
+    queue_wait_write: gpfs_nsdds_tot_queue_wait_wr
+  latency_scale: 1
+```
+
+参数：
+
+- `instances`：GPFS API 实例列表。多个集群可以放多个 instance。
+- `name`：实例名，会作为 `cluster` label。
+- `base_url`：perfmon data API 地址，例如 `https://127.0.0.1:443/scalemgmt/v2/perfmon/data`。
+- `username` / `password`：直接写入配置的 Basic Auth 账号密码。一般不建议使用。
+- `username_env` / `password_env`：从环境变量读取账号密码，优先级低于直接配置的 `username` / `password`。
+- `bucket_size`：API 查询窗口 bucket 秒数。脚本默认是 `30`。
+- `insecure_skip_verify`：是否跳过 HTTPS 证书校验。自签证书环境通常需要设为 `true`。
+- `node_key_separator`：API `legend.keys[0]` 拆分节点名时使用的分隔符。脚本等价于按 `|` 拆分。
+- `node_key_index`：拆分后取第几个字段作为节点名。脚本等价于 `0`。
+- `headers`：额外 HTTP header。
+- `query_groups`：自定义 API 查询分组。为空时会把 6 个原始指标合并成一次 API 请求；如果某些 GPFS 环境不支持合并查询，可以手动拆成多组。
+- `metric_names`：原始 perfmon 指标名映射。不同 GPFS 版本或现场模板有差异时改这里。
+- `latency_scale`：队列等待时间转换到 seconds 的倍率。默认 `1`，如果 API 返回毫秒可设为 `0.001`。
+
+默认查询等价于：
+
+```text
+metrics gpfs_nsdds_read_ops,gpfs_nsdds_write_ops,gpfs_nsdds_bytes_read,gpfs_nsdds_bytes_written,gpfs_nsdds_tot_queue_wait_rd,gpfs_nsdds_tot_queue_wait_wr last 1 bucket_size 30
+```
+
+计算口径：
+
+```text
+read_iops = gpfs_nsdds_read_ops / bucket_size
+write_iops = gpfs_nsdds_write_ops / bucket_size
+read_bps = gpfs_nsdds_bytes_read / bucket_size
+write_bps = gpfs_nsdds_bytes_written / bucket_size
+read_latency_seconds = gpfs_nsdds_tot_queue_wait_rd / gpfs_nsdds_read_ops * latency_scale
+write_latency_seconds = gpfs_nsdds_tot_queue_wait_wr / gpfs_nsdds_write_ops * latency_scale
+```
+
+采集内容：
+
+```text
+cluster_ext_gpfs_api_instances_configured
+cluster_ext_gpfs_api_scrape_up{cluster}
+cluster_ext_gpfs_api_scrape_error{cluster,reason}
+cluster_ext_gpfs_api_bucket_size_seconds{cluster}
+cluster_ext_gpfs_api_bucket_end_timestamp_seconds{cluster}
+cluster_ext_gpfs_api_scrape_timestamp_seconds{cluster}
+cluster_ext_gpfs_api_cluster_read_iops{cluster}
+cluster_ext_gpfs_api_cluster_write_iops{cluster}
+cluster_ext_gpfs_api_cluster_overall_iops{cluster}
+cluster_ext_gpfs_api_cluster_read_bps{cluster}
+cluster_ext_gpfs_api_cluster_write_bps{cluster}
+cluster_ext_gpfs_api_cluster_overall_bps{cluster}
+cluster_ext_gpfs_api_cluster_read_latency_seconds{cluster}
+cluster_ext_gpfs_api_cluster_write_latency_seconds{cluster}
+cluster_ext_gpfs_api_node_read_iops{cluster,node}
+cluster_ext_gpfs_api_node_write_iops{cluster,node}
+cluster_ext_gpfs_api_node_overall_iops{cluster,node}
+cluster_ext_gpfs_api_node_read_bps{cluster,node}
+cluster_ext_gpfs_api_node_write_bps{cluster,node}
+cluster_ext_gpfs_api_node_overall_bps{cluster,node}
+cluster_ext_gpfs_api_node_read_latency_seconds{cluster,node}
+cluster_ext_gpfs_api_node_write_latency_seconds{cluster,node}
+```
+
+验证：
+
+```bash
+export GPFS_API_USER='your-user'
+export GPFS_API_PASSWORD='your-password'
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-command-output
+```
+
+`--diagnose` 会显示实际请求的 URL、耗时、返回字节数和错误；metrics 仍输出到 stdout。
 
 ## gpfs collector
 

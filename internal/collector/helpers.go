@@ -34,6 +34,18 @@ func ContextWithCommandTracer(ctx context.Context, tracer *CommandTracer) contex
 	return context.WithValue(ctx, commandTraceKey{}, tracer)
 }
 
+func TraceExternalCall(ctx context.Context, command string, args []string, duration time.Duration, output string, err error) {
+	if tracer, ok := ctx.Value(commandTraceKey{}).(*CommandTracer); ok {
+		tracer.Add(CommandTraceEntry{
+			Command:  command,
+			Args:     append([]string(nil), args...),
+			Duration: duration,
+			Output:   output,
+			Err:      err,
+		})
+	}
+}
+
 func (t *CommandTracer) Add(entry CommandTraceEntry) {
 	if t == nil {
 		return
@@ -62,15 +74,7 @@ func RunCommand(ctx context.Context, name string, args ...string) (string, error
 	cmd.Stderr = &out
 	err := cmd.Run()
 	result := out.String()
-	if tracer, ok := ctx.Value(commandTraceKey{}).(*CommandTracer); ok {
-		tracer.Add(CommandTraceEntry{
-			Command:  name,
-			Args:     append([]string(nil), args...),
-			Duration: time.Since(start),
-			Output:   result,
-			Err:      err,
-		})
-	}
+	TraceExternalCall(ctx, name, args, time.Since(start), result, err)
 	return result, err
 }
 

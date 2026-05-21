@@ -402,6 +402,31 @@ collectors:
             - OOM
             - FAILED
             - CANCELLED
+    gpfs_api:
+        enabled: false
+        interval: 30s
+        timeout: 20s
+        instances:
+            - name: default
+              base_url: https://127.0.0.1:443/scalemgmt/v2/perfmon/data
+              username: ""
+              password: ""
+              username_env: GPFS_API_USER
+              password_env: GPFS_API_PASSWORD
+              bucket_size: 30
+              insecure_skip_verify: true
+              node_key_separator: '|'
+              node_key_index: 0
+              headers: {}
+              query_groups: []
+        metric_names:
+            read_ops: gpfs_nsdds_read_ops
+            write_ops: gpfs_nsdds_write_ops
+            bytes_read: gpfs_nsdds_bytes_read
+            bytes_written: gpfs_nsdds_bytes_written
+            queue_wait_read: gpfs_nsdds_tot_queue_wait_rd
+            queue_wait_write: gpfs_nsdds_tot_queue_wait_wr
+        latency_scale: 1
     users:
         enabled: true
         interval: 5m0s

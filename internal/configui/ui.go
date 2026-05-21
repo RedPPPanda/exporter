@@ -77,8 +77,9 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("22. collectors.slurm")
 		fmt.Println("23. collectors.slurm_program")
 		fmt.Println("24. collectors.slurm_acct")
-		fmt.Println("25. collectors.users")
-		fmt.Println("26. collectors.gpfs")
+		fmt.Println("25. collectors.gpfs_api")
+		fmt.Println("26. collectors.users")
+		fmt.Println("27. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -134,8 +135,10 @@ func (ui *UI) mainMenu() error {
 		case "24":
 			ui.editSlurmAcct()
 		case "25":
-			ui.editUsers()
+			ui.editGPFSAPI()
 		case "26":
+			ui.editUsers()
+		case "27":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -815,6 +818,167 @@ func (ui *UI) editSlurmAcct() {
 	}
 }
 
+func (ui *UI) editGPFSAPI() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.GPFSAPI
+		fmt.Println("collectors.gpfs_api")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. instances:", len(c.Instances))
+		fmt.Println("3. metric_names")
+		fmt.Println("4. latency_scale:", c.LatencyScale)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.gpfs_api", &c.CollectorConfig)
+		case "2":
+			ui.editGPFSAPIInstances()
+		case "3":
+			ui.editGPFSAPIMetricNames()
+		case "4":
+			c.LatencyScale = ui.promptFloat64("latency_scale", c.LatencyScale)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editGPFSAPIInstances() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.gpfs_api.instances")
+		for i, inst := range ui.cfg.Collectors.GPFSAPI.Instances {
+			fmt.Printf("%d. name=%s base_url=%s bucket_size=%d username_env=%s password_env=%s insecure=%v\n",
+				i+1, inst.Name, inst.BaseURL, inst.BucketSize, inst.UsernameEnv, inst.PasswordEnv, inst.InsecureSkipVerify)
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			inst := config.GPFSAPIInstanceConfig{
+				Name:               ui.prompt("name"),
+				BaseURL:            ui.promptDefault("base_url", "https://127.0.0.1:443/scalemgmt/v2/perfmon/data"),
+				UsernameEnv:        ui.promptDefault("username_env", "GPFS_API_USER"),
+				PasswordEnv:        ui.promptDefault("password_env", "GPFS_API_PASSWORD"),
+				BucketSize:         int(ui.promptInt64("bucket_size", 30)),
+				InsecureSkipVerify: ui.promptBool("insecure_skip_verify", true),
+				NodeKeySeparator:   ui.promptDefault("node_key_separator", "|"),
+				NodeKeyIndex:       int(ui.promptInt64("node_key_index", 0)),
+			}
+			ui.cfg.Collectors.GPFSAPI.Instances = append(ui.cfg.Collectors.GPFSAPI.Instances, inst)
+			ui.dirty = true
+		case "e":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.GPFSAPI.Instances))
+			if idx >= 0 {
+				ui.editGPFSAPIInstance(idx)
+			}
+		case "d":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.GPFSAPI.Instances))
+			if idx >= 0 && ui.confirm("确认删除") {
+				instances := ui.cfg.Collectors.GPFSAPI.Instances
+				ui.cfg.Collectors.GPFSAPI.Instances = append(instances[:idx], instances[idx+1:]...)
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editGPFSAPIInstance(idx int) {
+	inst := &ui.cfg.Collectors.GPFSAPI.Instances[idx]
+	for {
+		ui.clear()
+		fmt.Println("collectors.gpfs_api.instances[]")
+		fmt.Println("1. name:", inst.Name)
+		fmt.Println("2. base_url:", inst.BaseURL)
+		fmt.Println("3. username:", redact(inst.Username))
+		fmt.Println("4. password:", redact(inst.Password))
+		fmt.Println("5. username_env:", inst.UsernameEnv)
+		fmt.Println("6. password_env:", inst.PasswordEnv)
+		fmt.Println("7. bucket_size:", inst.BucketSize)
+		fmt.Println("8. insecure_skip_verify:", inst.InsecureSkipVerify)
+		fmt.Println("9. node_key_separator:", inst.NodeKeySeparator)
+		fmt.Println("10. node_key_index:", inst.NodeKeyIndex)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			inst.Name = ui.promptDefault("name", inst.Name)
+			ui.dirty = true
+		case "2":
+			inst.BaseURL = ui.promptDefault("base_url", inst.BaseURL)
+			ui.dirty = true
+		case "3":
+			inst.Username = ui.promptDefault("username", inst.Username)
+			ui.dirty = true
+		case "4":
+			inst.Password = ui.promptDefault("password", inst.Password)
+			ui.dirty = true
+		case "5":
+			inst.UsernameEnv = ui.promptDefault("username_env", inst.UsernameEnv)
+			ui.dirty = true
+		case "6":
+			inst.PasswordEnv = ui.promptDefault("password_env", inst.PasswordEnv)
+			ui.dirty = true
+		case "7":
+			inst.BucketSize = int(ui.promptInt64("bucket_size", int64(inst.BucketSize)))
+			ui.dirty = true
+		case "8":
+			inst.InsecureSkipVerify = ui.promptBool("insecure_skip_verify", inst.InsecureSkipVerify)
+			ui.dirty = true
+		case "9":
+			inst.NodeKeySeparator = ui.promptDefault("node_key_separator", inst.NodeKeySeparator)
+			ui.dirty = true
+		case "10":
+			inst.NodeKeyIndex = int(ui.promptInt64("node_key_index", int64(inst.NodeKeyIndex)))
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editGPFSAPIMetricNames() {
+	names := &ui.cfg.Collectors.GPFSAPI.MetricNames
+	for {
+		ui.clear()
+		fmt.Println("collectors.gpfs_api.metric_names")
+		fmt.Println("1. read_ops:", names.ReadOps)
+		fmt.Println("2. write_ops:", names.WriteOps)
+		fmt.Println("3. bytes_read:", names.BytesRead)
+		fmt.Println("4. bytes_written:", names.BytesWritten)
+		fmt.Println("5. queue_wait_read:", names.QueueWaitRead)
+		fmt.Println("6. queue_wait_write:", names.QueueWaitWrite)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			names.ReadOps = ui.promptDefault("read_ops", names.ReadOps)
+			ui.dirty = true
+		case "2":
+			names.WriteOps = ui.promptDefault("write_ops", names.WriteOps)
+			ui.dirty = true
+		case "3":
+			names.BytesRead = ui.promptDefault("bytes_read", names.BytesRead)
+			ui.dirty = true
+		case "4":
+			names.BytesWritten = ui.promptDefault("bytes_written", names.BytesWritten)
+			ui.dirty = true
+		case "5":
+			names.QueueWaitRead = ui.promptDefault("queue_wait_read", names.QueueWaitRead)
+			ui.dirty = true
+		case "6":
+			names.QueueWaitWrite = ui.promptDefault("queue_wait_write", names.QueueWaitWrite)
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
 func (ui *UI) editUsers() {
 	for {
 		ui.clear()
@@ -995,6 +1159,17 @@ func (ui *UI) promptInt64(label string, current int64) int64 {
 	}
 }
 
+func (ui *UI) promptFloat64(label string, current float64) float64 {
+	for {
+		raw := ui.promptDefault(label, strconv.FormatFloat(current, 'f', -1, 64))
+		v, err := strconv.ParseFloat(raw, 64)
+		if err == nil {
+			return v
+		}
+		fmt.Println("无效数字")
+	}
+}
+
 func (ui *UI) promptIndex(length int) int {
 	if length == 0 {
 		ui.message("列表为空")
@@ -1032,4 +1207,11 @@ func yesNo(v bool) string {
 		return "有未保存修改"
 	}
 	return "无"
+}
+
+func redact(value string) string {
+	if value == "" {
+		return ""
+	}
+	return "***"
 }

@@ -79,6 +79,7 @@ type CollectorsConfig struct {
 	SlurmProgram SlurmProgramConfig  `yaml:"slurm_program"`
 	SlurmGlobal  SlurmGlobalConfig   `yaml:"slurm_global"`
 	SlurmAcct    SlurmAcctConfig     `yaml:"slurm_acct"`
+	GPFSAPI      GPFSAPIConfig       `yaml:"gpfs_api"`
 	Users        UsersConfig         `yaml:"users"`
 	GPFS         CollectorConfig     `yaml:"gpfs"`
 }
@@ -278,6 +279,37 @@ type SlurmAcctConfig struct {
 	IncludeStates   []string `yaml:"include_states"`
 }
 
+type GPFSAPIConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Instances       []GPFSAPIInstanceConfig `yaml:"instances"`
+	MetricNames     GPFSAPIMetricNames      `yaml:"metric_names"`
+	LatencyScale    float64                 `yaml:"latency_scale"`
+}
+
+type GPFSAPIInstanceConfig struct {
+	Name               string            `yaml:"name"`
+	BaseURL            string            `yaml:"base_url"`
+	Username           string            `yaml:"username"`
+	Password           string            `yaml:"password"`
+	UsernameEnv        string            `yaml:"username_env"`
+	PasswordEnv        string            `yaml:"password_env"`
+	BucketSize         int               `yaml:"bucket_size"`
+	InsecureSkipVerify bool              `yaml:"insecure_skip_verify"`
+	NodeKeySeparator   string            `yaml:"node_key_separator"`
+	NodeKeyIndex       int               `yaml:"node_key_index"`
+	Headers            map[string]string `yaml:"headers"`
+	QueryGroups        [][]string        `yaml:"query_groups"`
+}
+
+type GPFSAPIMetricNames struct {
+	ReadOps        string `yaml:"read_ops"`
+	WriteOps       string `yaml:"write_ops"`
+	BytesRead      string `yaml:"bytes_read"`
+	BytesWritten   string `yaml:"bytes_written"`
+	QueueWaitRead  string `yaml:"queue_wait_read"`
+	QueueWaitWrite string `yaml:"queue_wait_write"`
+}
+
 type UsersConfig struct {
 	CollectorConfig        `yaml:",inline"`
 	CollectLoginSessions   bool `yaml:"collect_login_sessions"`
@@ -377,6 +409,30 @@ func Default() Config {
 				Since:           "24h",
 				IncludeStates:   []string{"OUT_OF_MEMORY", "OOM", "FAILED", "CANCELLED"},
 			},
+			GPFSAPI: GPFSAPIConfig{
+				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{20 * time.Second}},
+				Instances: []GPFSAPIInstanceConfig{
+					{
+						Name:               "default",
+						BaseURL:            "https://127.0.0.1:443/scalemgmt/v2/perfmon/data",
+						UsernameEnv:        "GPFS_API_USER",
+						PasswordEnv:        "GPFS_API_PASSWORD",
+						BucketSize:         30,
+						InsecureSkipVerify: true,
+						NodeKeySeparator:   "|",
+						NodeKeyIndex:       0,
+					},
+				},
+				MetricNames: GPFSAPIMetricNames{
+					ReadOps:        "gpfs_nsdds_read_ops",
+					WriteOps:       "gpfs_nsdds_write_ops",
+					BytesRead:      "gpfs_nsdds_bytes_read",
+					BytesWritten:   "gpfs_nsdds_bytes_written",
+					QueueWaitRead:  "gpfs_nsdds_tot_queue_wait_rd",
+					QueueWaitWrite: "gpfs_nsdds_tot_queue_wait_wr",
+				},
+				LatencyScale: 1,
+			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
 			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
@@ -413,6 +469,7 @@ func ClusterDefault() Config {
 	cfg.Collectors.GPFS.Enabled = false
 	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
 	cfg.Collectors.SlurmAcct.CollectorConfig.Enabled = true
+	cfg.Collectors.GPFSAPI.CollectorConfig.Enabled = false
 	return cfg
 }
 
