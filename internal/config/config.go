@@ -326,6 +326,7 @@ type GPFSAPIQuotaConfig struct {
 	Filesystems     []string `yaml:"filesystems"`
 	Filesets        []string `yaml:"filesets"`
 	IncludeTypes    []string `yaml:"include_types"`
+	BlockUnitBytes  float64  `yaml:"block_unit_bytes"`
 	MaxEntries      int      `yaml:"max_entries"`
 	EmitZeroLimits  bool     `yaml:"emit_zero_limits"`
 	EmitZeroUsage   bool     `yaml:"emit_zero_usage"`
@@ -469,6 +470,7 @@ func Default() Config {
 					RefreshInterval: Duration{24 * time.Hour},
 					Filesets:        []string{"home"},
 					IncludeTypes:    []string{"USR", "GRP", "FILESET"},
+					BlockUnitBytes:  1024,
 					MaxEntries:      100000,
 					EmitZeroLimits:  true,
 					EmitZeroUsage:   true,

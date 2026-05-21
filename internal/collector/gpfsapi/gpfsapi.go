@@ -84,6 +84,9 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 	if cfg.Quota.MaxEntries <= 0 {
 		cfg.Quota.MaxEntries = 100000
 	}
+	if cfg.Quota.BlockUnitBytes <= 0 {
+		cfg.Quota.BlockUnitBytes = 1024
+	}
 	if len(cfg.Quota.IncludeTypes) == 0 {
 		cfg.Quota.IncludeTypes = []string{"USR", "GRP", "FILESET"}
 	}
@@ -495,17 +498,18 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 				if qLabels["fileset"] == "" {
 					qLabels["fileset"] = fileset
 				}
+				blockUnit := c.quota.BlockUnitBytes
 				out = append(out,
 					metrics.Metric{Name: "gpfs_api_quota_info", Labels: mergeLabels(qLabels, map[string]string{"object_id": fmt.Sprint(q.ObjectID), "quota_id": fmt.Sprint(q.QuotaID), "is_default": fmt.Sprint(q.IsDefaultQuota)}), Value: 1},
-					metrics.Metric{Name: "gpfs_api_quota_block_usage_bytes", Labels: qLabels, Value: q.BlockUsage},
-					metrics.Metric{Name: "gpfs_api_quota_block_in_doubt_bytes", Labels: qLabels, Value: q.BlockInDoubt},
+					metrics.Metric{Name: "gpfs_api_quota_block_usage_bytes", Labels: qLabels, Value: q.BlockUsage * blockUnit},
+					metrics.Metric{Name: "gpfs_api_quota_block_in_doubt_bytes", Labels: qLabels, Value: q.BlockInDoubt * blockUnit},
 					metrics.Metric{Name: "gpfs_api_quota_files_usage", Labels: qLabels, Value: q.FilesUsage},
 					metrics.Metric{Name: "gpfs_api_quota_files_in_doubt", Labels: qLabels, Value: q.FilesInDoubt},
 				)
 				if c.quota.EmitZeroLimits || q.BlockQuota != 0 || q.BlockLimit != 0 || q.FilesQuota != 0 || q.FilesLimit != 0 {
 					out = append(out,
-						metrics.Metric{Name: "gpfs_api_quota_block_quota_bytes", Labels: qLabels, Value: q.BlockQuota},
-						metrics.Metric{Name: "gpfs_api_quota_block_limit_bytes", Labels: qLabels, Value: q.BlockLimit},
+						metrics.Metric{Name: "gpfs_api_quota_block_quota_bytes", Labels: qLabels, Value: q.BlockQuota * blockUnit},
+						metrics.Metric{Name: "gpfs_api_quota_block_limit_bytes", Labels: qLabels, Value: q.BlockLimit * blockUnit},
 						metrics.Metric{Name: "gpfs_api_quota_files_quota", Labels: qLabels, Value: q.FilesQuota},
 						metrics.Metric{Name: "gpfs_api_quota_files_limit", Labels: qLabels, Value: q.FilesLimit},
 					)

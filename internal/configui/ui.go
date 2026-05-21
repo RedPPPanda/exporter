@@ -939,9 +939,10 @@ func (ui *UI) editGPFSAPIQuota() {
 		fmt.Println("3. filesystems")
 		fmt.Println("4. filesets")
 		fmt.Println("5. include_types")
-		fmt.Println("6. max_entries:", c.MaxEntries)
-		fmt.Println("7. emit_zero_limits:", c.EmitZeroLimits)
-		fmt.Println("8. emit_zero_usage:", c.EmitZeroUsage)
+		fmt.Println("6. block_unit_bytes:", c.BlockUnitBytes)
+		fmt.Println("7. max_entries:", c.MaxEntries)
+		fmt.Println("8. emit_zero_limits:", c.EmitZeroLimits)
+		fmt.Println("9. emit_zero_usage:", c.EmitZeroUsage)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -957,12 +958,15 @@ func (ui *UI) editGPFSAPIQuota() {
 		case "5":
 			ui.editStringList("include_types", &c.IncludeTypes)
 		case "6":
-			c.MaxEntries = int(ui.promptInt64("max_entries", int64(c.MaxEntries)))
+			c.BlockUnitBytes = ui.promptFloat64("block_unit_bytes", c.BlockUnitBytes)
 			ui.dirty = true
 		case "7":
-			c.EmitZeroLimits = ui.promptBool("emit_zero_limits", c.EmitZeroLimits)
+			c.MaxEntries = int(ui.promptInt64("max_entries", int64(c.MaxEntries)))
 			ui.dirty = true
 		case "8":
+			c.EmitZeroLimits = ui.promptBool("emit_zero_limits", c.EmitZeroLimits)
+			ui.dirty = true
+		case "9":
 			c.EmitZeroUsage = ui.promptBool("emit_zero_usage", c.EmitZeroUsage)
 			ui.dirty = true
 		case "b":

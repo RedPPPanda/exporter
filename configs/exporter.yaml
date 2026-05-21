@@ -442,6 +442,7 @@ collectors:
                 - USR
                 - GRP
                 - FILESET
+            block_unit_bytes: 1024
             max_entries: 100000
             emit_zero_limits: true
             emit_zero_usage: true

@@ -1480,6 +1480,7 @@ gpfs_api:
       - USR
       - GRP
       - FILESET
+    block_unit_bytes: 1024
     max_entries: 100000
     emit_zero_limits: true
     emit_zero_usage: true
@@ -1507,6 +1508,7 @@ gpfs_api:
 - `management`：低频采集 `/filesystems`、`/filesystems/{fs}` 和 fileset 列表。`filesystems` 为空时自动发现。
 - `quota`：低频采集 quota。默认关闭，建议确认指标基数后开启。`filesets` 指定 `home` 这类 fileset；为空时采文件系统级 quota。
 - `quota.refresh_interval`：quota 缓存刷新周期，推荐 `24h`。
+- `quota.block_unit_bytes`：quota 返回的 block 字段单位换算到 bytes 的倍率。当前 GPFS API 中 `1073741824` 代表 1024G，所以默认按 KiB 处理，设为 `1024`。
 - `quota.max_entries`：单次最多输出 quota 对象数量，防止用户/组过多导致指标过载。
 - `recovery_groups`：低频采集 `/gnr/recoverygroups` 和各 RG 详情，输出 RG 容量、已用、空闲、pdisk/vdisk/node 数。
 
