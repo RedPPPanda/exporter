@@ -427,6 +427,28 @@ collectors:
             queue_wait_read: gpfs_nsdds_tot_queue_wait_rd
             queue_wait_write: gpfs_nsdds_tot_queue_wait_wr
         latency_scale: 1
+        management:
+            enabled: true
+            refresh_interval: 5m0s
+            filesystems: []
+            collect_filesets: true
+        quota:
+            enabled: false
+            refresh_interval: 24h0m0s
+            filesystems: []
+            filesets:
+                - home
+            include_types:
+                - USR
+                - GRP
+                - FILESET
+            max_entries: 100000
+            emit_zero_limits: true
+            emit_zero_usage: true
+        recovery_groups:
+            enabled: true
+            refresh_interval: 5m0s
+            max_groups: 100
     users:
         enabled: true
         interval: 5m0s

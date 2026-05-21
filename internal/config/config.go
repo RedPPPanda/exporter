@@ -284,6 +284,9 @@ type GPFSAPIConfig struct {
 	Instances       []GPFSAPIInstanceConfig `yaml:"instances"`
 	MetricNames     GPFSAPIMetricNames      `yaml:"metric_names"`
 	LatencyScale    float64                 `yaml:"latency_scale"`
+	Management      GPFSAPIManagementConfig `yaml:"management"`
+	Quota           GPFSAPIQuotaConfig      `yaml:"quota"`
+	RecoveryGroups  GPFSAPIRecoveryConfig   `yaml:"recovery_groups"`
 }
 
 type GPFSAPIInstanceConfig struct {
@@ -308,6 +311,30 @@ type GPFSAPIMetricNames struct {
 	BytesWritten   string `yaml:"bytes_written"`
 	QueueWaitRead  string `yaml:"queue_wait_read"`
 	QueueWaitWrite string `yaml:"queue_wait_write"`
+}
+
+type GPFSAPIManagementConfig struct {
+	Enabled         bool     `yaml:"enabled"`
+	RefreshInterval Duration `yaml:"refresh_interval"`
+	Filesystems     []string `yaml:"filesystems"`
+	CollectFilesets bool     `yaml:"collect_filesets"`
+}
+
+type GPFSAPIQuotaConfig struct {
+	Enabled         bool     `yaml:"enabled"`
+	RefreshInterval Duration `yaml:"refresh_interval"`
+	Filesystems     []string `yaml:"filesystems"`
+	Filesets        []string `yaml:"filesets"`
+	IncludeTypes    []string `yaml:"include_types"`
+	MaxEntries      int      `yaml:"max_entries"`
+	EmitZeroLimits  bool     `yaml:"emit_zero_limits"`
+	EmitZeroUsage   bool     `yaml:"emit_zero_usage"`
+}
+
+type GPFSAPIRecoveryConfig struct {
+	Enabled         bool     `yaml:"enabled"`
+	RefreshInterval Duration `yaml:"refresh_interval"`
+	MaxGroups       int      `yaml:"max_groups"`
 }
 
 type UsersConfig struct {
@@ -432,6 +459,25 @@ func Default() Config {
 					QueueWaitWrite: "gpfs_nsdds_tot_queue_wait_wr",
 				},
 				LatencyScale: 1,
+				Management: GPFSAPIManagementConfig{
+					Enabled:         true,
+					RefreshInterval: Duration{5 * time.Minute},
+					CollectFilesets: true,
+				},
+				Quota: GPFSAPIQuotaConfig{
+					Enabled:         false,
+					RefreshInterval: Duration{24 * time.Hour},
+					Filesets:        []string{"home"},
+					IncludeTypes:    []string{"USR", "GRP", "FILESET"},
+					MaxEntries:      100000,
+					EmitZeroLimits:  true,
+					EmitZeroUsage:   true,
+				},
+				RecoveryGroups: GPFSAPIRecoveryConfig{
+					Enabled:         true,
+					RefreshInterval: Duration{5 * time.Minute},
+					MaxGroups:       100,
+				},
 			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},
 			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
