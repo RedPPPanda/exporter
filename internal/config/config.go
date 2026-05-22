@@ -46,7 +46,14 @@ type ServerConfig struct {
 }
 
 type MetricsConfig struct {
-	Prefix string `yaml:"prefix"`
+	Prefix    string                  `yaml:"prefix"`
+	Endpoints []MetricsEndpointConfig `yaml:"endpoints"`
+}
+
+type MetricsEndpointConfig struct {
+	Path       string   `yaml:"path"`
+	Groups     []string `yaml:"groups"`
+	Collectors []string `yaml:"collectors"`
 }
 
 type RuntimeConfig struct {
@@ -373,7 +380,7 @@ type UsersConfig struct {
 func Default() Config {
 	return Config{
 		Server:  ServerConfig{Listen: ":9108", MetricsPath: "/metrics"},
-		Metrics: MetricsConfig{Prefix: "node_ext"},
+		Metrics: MetricsConfig{Prefix: "node_ext", Endpoints: defaultNodeEndpoints()},
 		Runtime: RuntimeConfig{CollectionJitterRatio: 0.1},
 		Collectors: CollectorsConfig{
 			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
@@ -534,6 +541,7 @@ func ClusterDefault() Config {
 	cfg := Default()
 	cfg.Server.Listen = ":9109"
 	cfg.Metrics.Prefix = "cluster_ext"
+	cfg.Metrics.Endpoints = defaultClusterEndpoints()
 	cfg.Collectors.System.CollectorConfig.Enabled = false
 	cfg.Collectors.Network.CollectorConfig.Enabled = false
 	cfg.Collectors.Diskstats.CollectorConfig.Enabled = false
@@ -562,6 +570,21 @@ func ClusterDefault() Config {
 	cfg.Collectors.SlurmAcct.CollectorConfig.Enabled = true
 	cfg.Collectors.GPFSAPI.CollectorConfig.Enabled = false
 	return cfg
+}
+
+func defaultNodeEndpoints() []MetricsEndpointConfig {
+	return []MetricsEndpointConfig{
+		{Path: "/metrics/fast", Groups: []string{"fast"}},
+		{Path: "/metrics/slow", Groups: []string{"slow"}},
+		{Path: "/metrics/jobs", Groups: []string{"jobs"}},
+	}
+}
+
+func defaultClusterEndpoints() []MetricsEndpointConfig {
+	return []MetricsEndpointConfig{
+		{Path: "/metrics/cluster", Groups: []string{"cluster"}},
+		{Path: "/metrics/slow", Groups: []string{"slow"}},
+	}
 }
 
 func enabled(interval, timeout time.Duration) CollectorConfig {
@@ -685,6 +708,14 @@ func Validate(cfg Config) error {
 	}
 	if cfg.Metrics.Prefix == "" {
 		return fmt.Errorf("metrics.prefix is required")
+	}
+	for _, endpoint := range cfg.Metrics.Endpoints {
+		if endpoint.Path == "" {
+			return fmt.Errorf("metrics.endpoints.path is required")
+		}
+		if endpoint.Path[0] != '/' {
+			return fmt.Errorf("metrics.endpoints.path must start with /: %s", endpoint.Path)
+		}
 	}
 	return nil
 }

@@ -180,11 +180,39 @@ sudo systemctl enable --now cluster-metrics-exporter
         - node01:9108
         - node02:9108
 
+- job_name: node-metrics-exporter-ipmi
+  metrics_path: /metrics/collectors/ipmi
+  scrape_interval: 10m
+  static_configs:
+    - targets:
+        - node01:9108
+        - node02:9108
+
+- job_name: node-metrics-exporter-jobs
+  metrics_path: /metrics/jobs
+  scrape_interval: 30s
+  static_configs:
+    - targets:
+        - node01:9108
+        - node02:9108
+
 - job_name: cluster-metrics-exporter
   static_configs:
     - targets:
         - mgmt01:9109
 ```
+
+`/metrics` 输出所有已启用 collector 的缓存指标，兼容最简单的 Prometheus 配置。为了减少 Prometheus 侧采集、传输和存储压力，HTTP 服务还会自动为每个已启用 collector 注册独立路径：
+
+```text
+/metrics/collectors/system
+/metrics/collectors/network
+/metrics/collectors/ipmi
+/metrics/collectors/slurm
+/metrics/collectors/gpfs_api
+```
+
+这些路径只读取 exporter 内存缓存，不会在 HTTP 请求路径上执行 `ipmitool`、`squeue`、`nvidia-smi` 或 GPFS API 请求。实际采集仍由 exporter 后台按各 collector 的 `interval` 更新，所以可以让 Prometheus 高频抓 `/metrics/collectors/system`，低频抓 `/metrics/collectors/ipmi`、`/metrics/collectors/gpfs_api`。
 
 ## 配置总览
 
@@ -211,15 +239,38 @@ server:
 ```yaml
 metrics:
   prefix: "node_ext"
+  endpoints:
+    - path: /metrics/fast
+      groups:
+        - fast
+    - path: /metrics/slow
+      groups:
+        - slow
+    - path: /metrics/ipmi
+      collectors:
+        - ipmi
 ```
 
 - `prefix`：所有指标名前缀。最终格式为 `<prefix>_<metric_name>`。
+- `endpoints`：自定义 metrics 路径，用于把多个 collector 组合到一个 endpoint，或给单个 collector 起一个更短的路径。
+- `endpoints[].path`：自定义 HTTP 路径，必须以 `/` 开头。
+- `endpoints[].groups`：按预置分组选择 collector。节点侧默认分组为 `fast`、`slow`、`jobs`；服务端默认分组为 `cluster`、`slow`。
+- `endpoints[].collectors`：按 collector 名称选择，例如 `system`、`network`、`ipmi`、`slurm`、`nvidia`、`gpfs_api`。
 
 例如：
 
 ```text
 node_ext_node_cpu_usage_ratio
 ```
+
+默认自定义 endpoint：
+
+```text
+node-metrics-exporter: /metrics/fast /metrics/slow /metrics/jobs
+cluster-metrics-exporter: /metrics/cluster /metrics/slow
+```
+
+每个 collector 的独立 endpoint 不需要写入配置，会根据启用状态自动生成，格式固定为 `/metrics/collectors/<collector>`。
 
 ## collector 通用参数
 

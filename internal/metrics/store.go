@@ -69,13 +69,27 @@ func (s *Store) Status(source string, up bool, duration time.Duration, errors ui
 }
 
 func (s *Store) Render() string {
+	return s.RenderSources(nil)
+}
+
+func (s *Store) RenderSources(sources []string) string {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
+	filter := sources != nil
+	include := map[string]bool{}
+	for _, source := range sources {
+		if source != "" {
+			include[source] = true
+		}
+	}
 	var out []string
 	for _, group := range []map[string][]Metric{s.status, s.bySource} {
 		keys := make([]string, 0, len(group))
 		for k := range group {
+			if filter && !include[k] {
+				continue
+			}
 			keys = append(keys, k)
 		}
 		sort.Strings(keys)

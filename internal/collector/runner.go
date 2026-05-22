@@ -39,6 +39,7 @@ type registered struct {
 	collector Collector
 	interval  time.Duration
 	timeout   time.Duration
+	group     string
 	errors    uint64
 }
 
@@ -57,13 +58,42 @@ func (r *Runner) SetJitterRatio(ratio float64) {
 }
 
 func (r *Runner) Add(c Collector, interval, timeout time.Duration) {
+	r.AddWithGroup(c, interval, timeout, "")
+}
+
+func (r *Runner) AddWithGroup(c Collector, interval, timeout time.Duration, group string) {
 	if interval <= 0 {
 		interval = 30 * time.Second
 	}
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	r.collectors = append(r.collectors, registered{collector: c, interval: interval, timeout: timeout})
+	r.collectors = append(r.collectors, registered{collector: c, interval: interval, timeout: timeout, group: group})
+}
+
+func (r *Runner) Sources() []string {
+	out := make([]string, 0, len(r.collectors))
+	for _, reg := range r.collectors {
+		out = append(out, reg.collector.Name())
+	}
+	return out
+}
+
+func (r *Runner) SourcesFor(groups, collectors []string) []string {
+	groupSet := stringSet(groups)
+	collectorSet := stringSet(collectors)
+	seen := map[string]bool{}
+	var out []string
+	for _, reg := range r.collectors {
+		name := reg.collector.Name()
+		if (len(groupSet) > 0 && groupSet[reg.group]) || (len(collectorSet) > 0 && collectorSet[name]) {
+			if !seen[name] {
+				seen[name] = true
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 func (r *Runner) Start(ctx context.Context) {
@@ -228,6 +258,16 @@ func (r *Runner) nextInterval(interval time.Duration) time.Duration {
 
 func logPanicError(rec any) error {
 	return panicError{value: rec}
+}
+
+func stringSet(values []string) map[string]bool {
+	out := map[string]bool{}
+	for _, value := range values {
+		if value != "" {
+			out[value] = true
+		}
+	}
+	return out
 }
 
 type panicError struct {

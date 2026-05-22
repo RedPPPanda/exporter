@@ -3,6 +3,15 @@ server:
     metrics_path: /metrics
 metrics:
     prefix: cluster_ext
+    endpoints:
+        - path: /metrics/cluster
+          groups:
+            - cluster
+          collectors: []
+        - path: /metrics/slow
+          groups:
+            - slow
+          collectors: []
 runtime:
     collection_jitter_ratio: 0.1
 collectors:

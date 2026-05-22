@@ -119,9 +119,9 @@ func Run(opts Options) {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc(cfg.Server.MetricsPath, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
-		_, _ = w.Write([]byte(store.Render()))
+		writeMetrics(w, store.Render())
 	})
+	registerMetricsEndpoints(mux, store, runner, cfg)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
 	})
@@ -144,6 +144,40 @@ func Run(opts Options) {
 	defer cancel()
 	if err := server.Shutdown(shutdownCtx); err != nil {
 		fmt.Fprintf(os.Stderr, "shutdown: %v\n", err)
+	}
+}
+
+func writeMetrics(w http.ResponseWriter, body string) {
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	_, _ = w.Write([]byte(body))
+}
+
+func registerMetricsEndpoints(mux *http.ServeMux, store *metrics.Store, runner *collector.Runner, cfg config.Config) {
+	registered := map[string]bool{
+		cfg.Server.MetricsPath: true,
+		"/healthz":             true,
+	}
+	for _, source := range runner.Sources() {
+		source := source
+		path := strings.TrimRight(cfg.Server.MetricsPath, "/") + "/collectors/" + source
+		if registered[path] {
+			continue
+		}
+		registered[path] = true
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			writeMetrics(w, store.RenderSources([]string{source}))
+		})
+	}
+	for _, endpoint := range cfg.Metrics.Endpoints {
+		endpoint := endpoint
+		if endpoint.Path == "" || registered[endpoint.Path] {
+			continue
+		}
+		sources := runner.SourcesFor(endpoint.Groups, endpoint.Collectors)
+		registered[endpoint.Path] = true
+		mux.HandleFunc(endpoint.Path, func(w http.ResponseWriter, r *http.Request) {
+			writeMetrics(w, store.RenderSources(sources))
+		})
 	}
 }
 

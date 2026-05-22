@@ -30,47 +30,47 @@ import (
 )
 
 func Node(r *collector.Runner, cfg config.Config) {
-	add := func(c collector.Collector, cc config.CollectorConfig) {
+	add := func(c collector.Collector, cc config.CollectorConfig, group string) {
 		if cc.Enabled {
-			r.Add(c, cc.Interval.Duration, cc.Timeout.Duration)
+			r.AddWithGroup(c, cc.Interval.Duration, cc.Timeout.Duration, group)
 		}
 	}
 
-	add(system.New(cfg.Collectors.System), cfg.Collectors.System.CollectorConfig)
-	add(system.NewNetwork(cfg.Collectors.Network), cfg.Collectors.Network.CollectorConfig)
-	add(diskstats.New(cfg.Collectors.Diskstats), cfg.Collectors.Diskstats.CollectorConfig)
-	add(pressure.New(cfg.Collectors.Pressure), cfg.Collectors.Pressure.CollectorConfig)
-	add(vmstat.New(cfg.Collectors.VMStat), cfg.Collectors.VMStat.CollectorConfig)
-	add(sockstat.New(cfg.Collectors.Sockstat), cfg.Collectors.Sockstat)
-	add(ethtool.New(cfg.Collectors.Ethtool), cfg.Collectors.Ethtool.CollectorConfig)
-	add(netstat.New(cfg.Collectors.Netstat), cfg.Collectors.Netstat.CollectorConfig)
-	add(textfile.New(cfg.Collectors.Textfile), cfg.Collectors.Textfile.CollectorConfig)
-	add(filesystem.New(cfg.Collectors.Filesystem), cfg.Collectors.Filesystem.CollectorConfig)
-	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig)
-	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig)
-	add(ib.New(cfg.Collectors.IB), cfg.Collectors.IB.CollectorConfig)
-	add(edac.New(cfg.Collectors.EDAC), cfg.Collectors.EDAC)
-	add(pcieaer.New(cfg.Collectors.PCIeAER), cfg.Collectors.PCIeAER.CollectorConfig)
-	add(netdevstats.New(cfg.Collectors.NetdevStats), cfg.Collectors.NetdevStats.CollectorConfig)
-	add(oom.New(cfg.Collectors.OOM), cfg.Collectors.OOM.CollectorConfig)
-	add(gpu.NewNVIDIA(cfg.Collectors.NVIDIA), cfg.Collectors.NVIDIA.CollectorConfig)
-	add(ipmi.New(cfg.Collectors.IPMI), cfg.Collectors.IPMI.CollectorConfig)
-	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig)
-	add(slurmprogram.New(cfg.Collectors.SlurmProgram), cfg.Collectors.SlurmProgram.CollectorConfig)
-	add(users.New(cfg.Collectors.Users), cfg.Collectors.Users.CollectorConfig)
+	add(system.New(cfg.Collectors.System), cfg.Collectors.System.CollectorConfig, "fast")
+	add(system.NewNetwork(cfg.Collectors.Network), cfg.Collectors.Network.CollectorConfig, "fast")
+	add(diskstats.New(cfg.Collectors.Diskstats), cfg.Collectors.Diskstats.CollectorConfig, "fast")
+	add(pressure.New(cfg.Collectors.Pressure), cfg.Collectors.Pressure.CollectorConfig, "fast")
+	add(vmstat.New(cfg.Collectors.VMStat), cfg.Collectors.VMStat.CollectorConfig, "fast")
+	add(sockstat.New(cfg.Collectors.Sockstat), cfg.Collectors.Sockstat, "fast")
+	add(ethtool.New(cfg.Collectors.Ethtool), cfg.Collectors.Ethtool.CollectorConfig, "fast")
+	add(netstat.New(cfg.Collectors.Netstat), cfg.Collectors.Netstat.CollectorConfig, "fast")
+	add(textfile.New(cfg.Collectors.Textfile), cfg.Collectors.Textfile.CollectorConfig, "slow")
+	add(filesystem.New(cfg.Collectors.Filesystem), cfg.Collectors.Filesystem.CollectorConfig, "fast")
+	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig, "slow")
+	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig, "slow")
+	add(ib.New(cfg.Collectors.IB), cfg.Collectors.IB.CollectorConfig, "fast")
+	add(edac.New(cfg.Collectors.EDAC), cfg.Collectors.EDAC, "slow")
+	add(pcieaer.New(cfg.Collectors.PCIeAER), cfg.Collectors.PCIeAER.CollectorConfig, "slow")
+	add(netdevstats.New(cfg.Collectors.NetdevStats), cfg.Collectors.NetdevStats.CollectorConfig, "slow")
+	add(oom.New(cfg.Collectors.OOM), cfg.Collectors.OOM.CollectorConfig, "slow")
+	add(gpu.NewNVIDIA(cfg.Collectors.NVIDIA), cfg.Collectors.NVIDIA.CollectorConfig, "fast")
+	add(ipmi.New(cfg.Collectors.IPMI), cfg.Collectors.IPMI.CollectorConfig, "slow")
+	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig, "jobs")
+	add(slurmprogram.New(cfg.Collectors.SlurmProgram), cfg.Collectors.SlurmProgram.CollectorConfig, "jobs")
+	add(users.New(cfg.Collectors.Users), cfg.Collectors.Users.CollectorConfig, "slow")
 }
 
 func Cluster(r *collector.Runner, cfg config.Config) {
-	add := func(c collector.Collector, cc config.CollectorConfig) {
+	add := func(c collector.Collector, cc config.CollectorConfig, group string) {
 		if cc.Enabled {
-			r.Add(c, cc.Interval.Duration, cc.Timeout.Duration)
+			r.AddWithGroup(c, cc.Interval.Duration, cc.Timeout.Duration, group)
 		}
 	}
 
-	add(slurmglobal.New(cfg.Collectors.SlurmGlobal), cfg.Collectors.SlurmGlobal.CollectorConfig)
-	add(slurmacct.New(cfg.Collectors.SlurmAcct), cfg.Collectors.SlurmAcct.CollectorConfig)
-	add(gpfsapi.New(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.CollectorConfig)
-	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig)
-	add(textfile.New(cfg.Collectors.Textfile), cfg.Collectors.Textfile.CollectorConfig)
-	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig)
+	add(slurmglobal.New(cfg.Collectors.SlurmGlobal), cfg.Collectors.SlurmGlobal.CollectorConfig, "cluster")
+	add(slurmacct.New(cfg.Collectors.SlurmAcct), cfg.Collectors.SlurmAcct.CollectorConfig, "cluster")
+	add(gpfsapi.New(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.CollectorConfig, "cluster")
+	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig, "slow")
+	add(textfile.New(cfg.Collectors.Textfile), cfg.Collectors.Textfile.CollectorConfig, "slow")
+	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig, "slow")
 }
