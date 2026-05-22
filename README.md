@@ -116,6 +116,8 @@ cluster-metrics-exporter: configs/cluster.yaml
 ./dist/node-metrics-exporter-linux-amd64 --config /etc/node-metrics-exporter/node.yaml --config-edit
 ```
 
+交互式配置菜单使用数字/字母输入，适合普通 SSH 终端和最小化系统环境。列表类配置支持 `a` 添加、`e` 编辑、`d` 删除；字符串字段如果需要清空，输入 `!clear`。方向键菜单暂未启用，避免 raw terminal 模式在不同终端和非交互环境下带来兼容性问题。
+
 `--config-ui` 保存时会先备份原文件，备份文件格式类似：
 
 ```text

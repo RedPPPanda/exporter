@@ -302,11 +302,98 @@ func (ui *UI) editServer() {
 }
 
 func (ui *UI) editMetrics() {
-	ui.clear()
-	fmt.Println("metrics")
-	fmt.Println("当前 prefix:", ui.cfg.Metrics.Prefix)
-	ui.cfg.Metrics.Prefix = ui.promptDefault("prefix", ui.cfg.Metrics.Prefix)
-	ui.dirty = true
+	for {
+		ui.clear()
+		fmt.Println("metrics")
+		fmt.Println("1. prefix:", ui.cfg.Metrics.Prefix)
+		fmt.Println("2. endpoints")
+		for i, endpoint := range ui.cfg.Metrics.Endpoints {
+			fmt.Printf("   %d. %s groups=[%s] collectors=[%s]\n",
+				i+1,
+				endpoint.Path,
+				strings.Join(endpoint.Groups, ","),
+				strings.Join(endpoint.Collectors, ","),
+			)
+		}
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.cfg.Metrics.Prefix = ui.promptDefault("prefix", ui.cfg.Metrics.Prefix)
+			ui.dirty = true
+		case "2":
+			ui.editMetricsEndpoints()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editMetricsEndpoints() {
+	for {
+		ui.clear()
+		fmt.Println("metrics.endpoints")
+		for i, endpoint := range ui.cfg.Metrics.Endpoints {
+			fmt.Printf("%d. %s groups=[%s] collectors=[%s]\n",
+				i+1,
+				endpoint.Path,
+				strings.Join(endpoint.Groups, ","),
+				strings.Join(endpoint.Collectors, ","),
+			)
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			endpoint := config.MetricsEndpointConfig{
+				Path: ui.promptDefault("path", "/metrics/custom"),
+			}
+			if endpoint.Path != "" {
+				endpoint.Groups = parseCSV(ui.prompt("groups, comma-separated"))
+				endpoint.Collectors = parseCSV(ui.prompt("collectors, comma-separated"))
+				ui.cfg.Metrics.Endpoints = append(ui.cfg.Metrics.Endpoints, endpoint)
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(ui.cfg.Metrics.Endpoints))
+			if idx >= 0 {
+				ui.editMetricsEndpoint(idx)
+			}
+		case "d":
+			idx := ui.promptIndex(len(ui.cfg.Metrics.Endpoints))
+			if idx >= 0 && ui.confirm("确认删除") {
+				ui.cfg.Metrics.Endpoints = append(ui.cfg.Metrics.Endpoints[:idx], ui.cfg.Metrics.Endpoints[idx+1:]...)
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editMetricsEndpoint(idx int) {
+	for {
+		ui.clear()
+		endpoint := &ui.cfg.Metrics.Endpoints[idx]
+		fmt.Println("metrics.endpoints[]")
+		fmt.Println("1. path:", endpoint.Path)
+		fmt.Println("2. groups:", strings.Join(endpoint.Groups, ", "))
+		fmt.Println("3. collectors:", strings.Join(endpoint.Collectors, ", "))
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			endpoint.Path = ui.promptDefault("path", endpoint.Path)
+			ui.dirty = true
+		case "2":
+			ui.editStringList("groups", &endpoint.Groups)
+		case "3":
+			ui.editStringList("collectors", &endpoint.Collectors)
+		case "b":
+			return
+		}
+	}
 }
 
 func (ui *UI) editCollector(title string, cc *config.CollectorConfig) {
@@ -1446,6 +1533,9 @@ func (ui *UI) promptDefault(label, current string) string {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return current
+	}
+	if text == "!clear" {
+		return ""
 	}
 	return text
 }
