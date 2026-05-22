@@ -1524,13 +1524,13 @@ func (ui *UI) save() error {
 func (ui *UI) prompt(label string) string {
 	fmt.Printf("%s: ", label)
 	text, _ := ui.reader.ReadString('\n')
-	return strings.TrimSpace(text)
+	return cleanInput(text)
 }
 
 func (ui *UI) promptDefault(label, current string) string {
 	fmt.Printf("%s [%s]: ", label, current)
 	text, _ := ui.reader.ReadString('\n')
-	text = strings.TrimSpace(text)
+	text = cleanInput(text)
 	if text == "" {
 		return current
 	}
@@ -1538,6 +1538,24 @@ func (ui *UI) promptDefault(label, current string) string {
 		return ""
 	}
 	return text
+}
+
+func cleanInput(text string) string {
+	text = strings.TrimRight(text, "\r\n")
+	out := make([]rune, 0, len(text))
+	for _, r := range text {
+		switch r {
+		case '\b', '\x7f':
+			if len(out) > 0 {
+				out = out[:len(out)-1]
+			}
+		case '\x15':
+			out = out[:0]
+		default:
+			out = append(out, r)
+		}
+	}
+	return strings.TrimSpace(string(out))
 }
 
 func (ui *UI) promptBool(label string, current bool) bool {
