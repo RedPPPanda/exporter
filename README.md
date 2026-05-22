@@ -157,6 +157,65 @@ cluster_ext_slurm_job_state{state="running"} == 1
 
 为了减少瞬时误报，可以在告警规则里加时间窗口，例如持续 5 分钟再报警。
 
+## 监控总览与默认分组
+
+所有 collector 都在后台按自己的 `interval` 采集并写入本地缓存，Prometheus 抓取各 endpoint 时只读取缓存。`groups` 用于配置组合 endpoint，例如 `/metrics/fast`、`/metrics/slow`、`/metrics/jobs`；每个启用的 collector 也会自动生成 `/metrics/collectors/<collector>` 独立路径。
+
+节点侧默认 endpoint：
+
+```text
+/metrics/fast -> groups: [fast]
+/metrics/slow -> groups: [slow]
+/metrics/jobs -> groups: [jobs]
+```
+
+节点侧 collector：
+
+| collector | 默认状态 | 默认采集间隔 | 默认 timeout | 默认 group | 监控内容 | 建议 Prometheus 抓取 |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| `system` | 启用 | `10s` | `3s` | `fast` | CPU、内存、负载、进程数、swap、uptime | `15s-30s` |
+| `network` | 启用 | `10s` | `3s` | `fast` | 网卡收发字节、错误、丢包、速率估算 | `15s-30s` |
+| `diskstats` | 启用 | `30s` | `3s` | `fast` | 块设备读写、IO 时间、队列中 IO | `30s-60s` |
+| `pressure` | 启用 | `30s` | `3s` | `fast` | CPU/内存/IO PSI pressure | `30s-60s` |
+| `vmstat` | 启用 | `30s` | `3s` | `fast` | major fault、swap、OOM kill、kswapd 等 | `30s-60s` |
+| `sockstat` | 启用 | `30s` | `3s` | `fast` | TCP/UDP/socket 使用量 | `30s-60s` |
+| `ethtool` | 启用 | `1m` | `5s` | `fast` | 网卡 driver、carrier、speed、duplex | `1m-5m` |
+| `netstat` | 启用 | `30s` | `3s` | `fast` | TCP 重传、连接数、IP discard | `30s-60s` |
+| `filesystem` | 启用 | `30s` | `5s` | `fast` | 文件系统容量、inode、只读状态、挂载存在性 | `30s-60s` |
+| `ib` | 启用 | `30s` | `5s` | `fast` | InfiniBand HCA/port 状态 | `30s-60s` |
+| `nvidia` | 启用 | `30s` | `10s` | `fast` | GPU 利用率、显存、温度、功率、GPU 进程 | `30s` |
+| `textfile` | 默认关闭 | `1m` | `5s` | `slow` | 读取 node_exporter textfile 目录中的 `.prom` | `1m-5m` |
+| `checks` | 默认关闭 | `1m` | `5s` | `slow` | 自定义文件存在性、mtime、sha256 检测 | `1m-5m` |
+| `services` | 启用 | `1m` | `5s` | `slow` | systemd 服务状态，例如 gpfs/slurmd/munge | `1m-5m` |
+| `edac` | 启用 | `5m` | `5s` | `slow` | EDAC 内存 CE/UE 错误 | `5m-10m` |
+| `pcie_aer` | 启用 | `5m` | `10s` | `slow` | PCIe AER correctable 错误计数和变化 | `5m-10m` |
+| `netdev_stats` | 默认关闭 | `1m` | `5s` | `slow` | `/sys/class/net/*/statistics` 细分错误项 | `1m-5m` |
+| `oom` | 默认关闭 | `5m` | `10s` | `slow` | journal/dmesg 中 OOM 事件 | `5m-10m` |
+| `ipmi` | 启用 | `10m` | `30s` | `slow` | IPMI 温度、风扇、电压、功率、硬件状态 | `10m-30m` |
+| `users` | 启用 | `5m` | `10s` | `slow` | 当前登录会话，僵尸进程开关默认关闭 | `5m-10m` |
+| `slurm` | 启用 | `30s` | `10s` | `jobs` | 当前节点 Slurm job、cgroup、进程 CPU/RSS/IO、GPU 归属 | `30s-60s` |
+| `slurm_program` | 启用 | `1m` | `10s` | `jobs` | 本机运行 job 的程序分类和进程数 | `1m-5m` |
+
+集群侧默认 endpoint：
+
+```text
+/metrics/cluster -> groups: [cluster]
+/metrics/slow -> groups: [slow]
+```
+
+集群侧 collector：
+
+| collector | 默认状态 | 默认采集间隔 | 默认 timeout | 默认 group | 监控内容 | 建议 Prometheus 抓取 |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| `slurm_global` | 启用 | `1m` | `15s` | `cluster` | Slurm 全局 job/node 状态、用户、partition、资源申请 | `1m-5m` |
+| `slurm_acct` | 启用 | `5m` | `30s` | `cluster` | Slurm accounting 中 OOM/失败/取消任务 | `5m-15m` |
+| `gpfs_api` | 默认关闭 | `30s` | `20s` | `cluster` | GPFS perfmon IO、fileset、RG、pdisk、quota 等 API 数据 | perfmon `30s-60s`；quota `12h-24h`；pdisk `5m-10m` |
+| `services` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 systemd 服务状态 | `1m-5m` |
+| `textfile` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 textfile 指标 | `1m-5m` |
+| `checks` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点文件检测 | `1m-5m` |
+
+建议生产环境优先使用分组 endpoint 或单 collector endpoint，避免同时抓 `/metrics` 和拆分后的路径，否则同一指标会重复进入 Prometheus。
+
 ## systemd 安装
 
 ```bash
