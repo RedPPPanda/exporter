@@ -3,6 +3,8 @@ server:
     metrics_path: /metrics
 metrics:
     prefix: node_ext
+runtime:
+    collection_jitter_ratio: 0.1
 collectors:
     system:
         enabled: true

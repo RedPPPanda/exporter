@@ -235,6 +235,16 @@ timeout: 3s
 - `interval`：后台采集间隔。
 - `timeout`：单次采集超时时间。
 
+全局运行参数：
+
+```yaml
+runtime:
+  collection_jitter_ratio: 0.1
+```
+
+- `collection_jitter_ratio`：常驻服务模式下的采集时间随机浮动比例。默认 `0.1`，表示每个 collector 首次采集会在 `0 ~ interval*10%` 内随机错开，后续间隔在 `interval ± 10%` 内随机浮动，避免大量节点同一时刻访问 Slurm、LDAP、GPFS API 等服务端。
+- `--diagnose` 和 `--print-metrics` 是手动单次采集，不使用 jitter。
+
 每个 collector 都会输出自身健康状态：
 
 ```text

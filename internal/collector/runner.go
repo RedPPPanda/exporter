@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"math/rand"
 	"sync/atomic"
 	"time"
 
@@ -18,6 +19,7 @@ type Collector interface {
 type Runner struct {
 	store      *metrics.Store
 	collectors []registered
+	jitter     float64
 }
 
 type DiagnosticResult struct {
@@ -44,6 +46,16 @@ func NewRunner(store *metrics.Store) *Runner {
 	return &Runner{store: store}
 }
 
+func (r *Runner) SetJitterRatio(ratio float64) {
+	if ratio < 0 {
+		ratio = 0
+	}
+	if ratio > 1 {
+		ratio = 1
+	}
+	r.jitter = ratio
+}
+
 func (r *Runner) Add(c Collector, interval, timeout time.Duration) {
 	if interval <= 0 {
 		interval = 30 * time.Second
@@ -57,7 +69,7 @@ func (r *Runner) Add(c Collector, interval, timeout time.Duration) {
 func (r *Runner) Start(ctx context.Context) {
 	for i := range r.collectors {
 		reg := r.collectors[i]
-		go r.loop(ctx, reg)
+		go r.loop(ctx, reg, r.initialDelay(reg.interval))
 	}
 }
 
@@ -152,8 +164,8 @@ func (r *Runner) DiagnoseOnly(ctx context.Context, only map[string]bool) []Diagn
 	return results
 }
 
-func (r *Runner) loop(ctx context.Context, reg registered) {
-	timer := time.NewTimer(0)
+func (r *Runner) loop(ctx context.Context, reg registered, initialDelay time.Duration) {
+	timer := time.NewTimer(initialDelay)
 	defer timer.Stop()
 	for {
 		select {
@@ -182,9 +194,36 @@ func (r *Runner) loop(ctx context.Context, reg registered) {
 				r.store.Replace(reg.collector.Name(), ms)
 			}()
 			r.store.Status(reg.collector.Name(), up, time.Since(start), atomic.LoadUint64(&reg.errors))
-			timer.Reset(reg.interval)
+			timer.Reset(r.nextInterval(reg.interval))
 		}
 	}
+}
+
+func (r *Runner) initialDelay(interval time.Duration) time.Duration {
+	if interval <= 0 || r.jitter <= 0 {
+		return 0
+	}
+	max := int64(float64(interval) * r.jitter)
+	if max <= 0 {
+		return 0
+	}
+	return time.Duration(rand.Int63n(max + 1))
+}
+
+func (r *Runner) nextInterval(interval time.Duration) time.Duration {
+	if interval <= 0 || r.jitter <= 0 {
+		return interval
+	}
+	spread := int64(float64(interval) * r.jitter)
+	if spread <= 0 {
+		return interval
+	}
+	offset := rand.Int63n(spread*2+1) - spread
+	next := interval + time.Duration(offset)
+	if next < time.Second {
+		return time.Second
+	}
+	return next
 }
 
 func logPanicError(rec any) error {

@@ -36,6 +36,7 @@ func (d Duration) MarshalYAML() (interface{}, error) {
 type Config struct {
 	Server     ServerConfig     `yaml:"server"`
 	Metrics    MetricsConfig    `yaml:"metrics"`
+	Runtime    RuntimeConfig    `yaml:"runtime"`
 	Collectors CollectorsConfig `yaml:"collectors"`
 }
 
@@ -46,6 +47,10 @@ type ServerConfig struct {
 
 type MetricsConfig struct {
 	Prefix string `yaml:"prefix"`
+}
+
+type RuntimeConfig struct {
+	CollectionJitterRatio float64 `yaml:"collection_jitter_ratio"`
 }
 
 type CollectorConfig struct {
@@ -369,6 +374,7 @@ func Default() Config {
 	return Config{
 		Server:  ServerConfig{Listen: ":9108", MetricsPath: "/metrics"},
 		Metrics: MetricsConfig{Prefix: "node_ext"},
+		Runtime: RuntimeConfig{CollectionJitterRatio: 0.1},
 		Collectors: CollectorsConfig{
 			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
 			Network:     NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},

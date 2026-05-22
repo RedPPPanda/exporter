@@ -98,6 +98,7 @@ func Run(opts Options) {
 
 	store := metrics.NewStore(cfg.Metrics.Prefix)
 	runner := collector.NewRunner(store)
+	runner.SetJitterRatio(cfg.Runtime.CollectionJitterRatio)
 	opts.Register(runner, cfg)
 
 	if *printMetrics {
