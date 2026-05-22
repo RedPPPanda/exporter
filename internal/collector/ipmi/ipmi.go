@@ -13,7 +13,7 @@ import (
 
 type Collector struct {
 	command        string
-	mode           string
+	args           []string
 	includeSensors []*regexp.Regexp
 	excludeSensors []*regexp.Regexp
 }
@@ -23,11 +23,11 @@ func New(cfg config.IPMIConfig) *Collector {
 		cfg.Command = "ipmitool"
 	}
 	if cfg.Mode == "" {
-		cfg.Mode = "sensor"
+		cfg.Mode = "sensor list"
 	}
 	return &Collector{
 		command:        cfg.Command,
-		mode:           cfg.Mode,
+		args:           strings.Fields(cfg.Mode),
 		includeSensors: collector.CompileRegexps(cfg.IncludeSensors),
 		excludeSensors: collector.CompileRegexps(cfg.ExcludeSensors),
 	}
@@ -36,7 +36,7 @@ func New(cfg config.IPMIConfig) *Collector {
 func (c *Collector) Name() string { return "ipmi" }
 
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
-	out, err := collector.RunCommand(ctx, c.command, c.mode)
+	out, err := collector.RunCommand(ctx, c.command, c.args...)
 	if err != nil {
 		return nil, err
 	}

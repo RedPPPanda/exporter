@@ -387,7 +387,7 @@ func Default() Config {
 			OOM:         OOMConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Sources: []string{"journal", "dmesg"}, JournalCommand: "journalctl", DmesgCommand: "dmesg", Since: "10m", MaxMessages: 20},
 			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
-			IPMI:        IPMIConfig{CollectorConfig: enabled(300*time.Second, 15*time.Second), Command: "ipmitool", Mode: "sensor", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
+			IPMI:        IPMIConfig{CollectorConfig: enabled(600*time.Second, 30*time.Second), Command: "ipmitool", Mode: "sensor list", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
 			Slurm: SlurmConfig{
 				CollectorConfig:  enabled(30*time.Second, 10*time.Second),
 				Scontrol:         "scontrol",

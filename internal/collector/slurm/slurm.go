@@ -135,28 +135,38 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	if gres := fields["Gres"]; gres != "" {
 		ms = append(ms, metrics.Metric{Name: "slurm_node_gres_info", Labels: map[string]string{"node": node, "gres": gres}, Value: 1})
 	}
-	if jobs, err := c.runningJobs(ctx, node); err == nil {
-		ms = append(ms, metrics.Metric{Name: "slurm_node_jobs_running", Labels: labels, Value: float64(jobs)})
+	runningJobUsers, err := c.runningJobUsers(ctx, node)
+	runningJobsKnown := err == nil
+	if runningJobsKnown {
+		ms = append(ms, metrics.Metric{Name: "slurm_node_jobs_running", Labels: labels, Value: float64(len(runningJobUsers))})
+		c.refreshJobUsersFromMap(runningJobUsers)
 	}
 	if c.collectProcesses {
-		c.refreshJobUsers(ctx, node, false)
-		ms = append(ms, c.collectJobProcesses(ctx)...)
+		if !runningJobsKnown {
+			c.refreshJobUsers(ctx, node, false)
+		}
+		ms = append(ms, c.collectJobProcesses(ctx, runningJobUsers, runningJobsKnown)...)
 	}
 	return ms, nil
 }
 
-func (c *Collector) runningJobs(ctx context.Context, node string) (int, error) {
-	out, err := collector.RunCommand(ctx, c.squeue, "-h", "-w", node, "-t", "RUNNING", "-o", "%i")
+func (c *Collector) runningJobUsers(ctx context.Context, node string) (map[string]string, error) {
+	out, err := collector.RunCommand(ctx, c.squeue, "-h", "-w", node, "-t", "RUNNING", "-o", "%i|%u")
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	count := 0
+	jobs := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
-		if strings.TrimSpace(line) != "" {
-			count++
+		parts := strings.Split(strings.TrimSpace(line), "|")
+		if len(parts) > 0 && parts[0] != "" {
+			user := ""
+			if len(parts) > 1 {
+				user = parts[1]
+			}
+			jobs[parts[0]] = user
 		}
 	}
-	return count, nil
+	return jobs, nil
 }
 
 func (c *Collector) refreshJobUsers(ctx context.Context, node string, force bool) {
@@ -181,6 +191,19 @@ func (c *Collector) refreshJobUsers(ctx context.Context, node string, force bool
 	c.lastUserRefresh = now
 }
 
+func (c *Collector) refreshJobUsersFromMap(users map[string]string) {
+	if !c.userResolve.Enabled || !c.includeUserLabel || len(users) == 0 {
+		return
+	}
+	now := time.Now()
+	for jobID, user := range users {
+		if jobID != "" && user != "" {
+			c.jobUserCache[jobID] = cacheEntry{value: user, expiresAt: now.Add(c.userResolve.JobUserCacheTTL.Duration)}
+		}
+	}
+	c.lastUserRefresh = now
+}
+
 func parseKV(out string) map[string]string {
 	result := map[string]string{}
 	for _, token := range strings.Fields(out) {
@@ -201,7 +224,7 @@ func appendIntField(ms []metrics.Metric, name, raw string, labels map[string]str
 	return ms
 }
 
-func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
+func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[string]string, runningJobsKnown bool) []metrics.Metric {
 	discovered, method := c.discoverJobProcesses(ctx)
 	if len(discovered) == 0 {
 		return nil
@@ -212,8 +235,35 @@ func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
 	var out []metrics.Metric
 	jobs := map[string]*jobAgg{}
 	jobUsers := map[string]string{}
+	staleJobs := 0
+	staleJobsWithProcesses := 0
+	staleEmptyJobs := 0
 	out = append(out, metrics.Metric{Name: "slurm_job_process_discovery_jobs", Labels: map[string]string{"method": method}, Value: float64(len(discovered))})
 	for jobID, job := range discovered {
+		if runningJobsKnown {
+			if _, running := runningJobs[jobID]; !running {
+				staleJobs++
+				if len(job.pids) == 0 && job.memoryBytes <= 0 {
+					staleEmptyJobs++
+					continue
+				}
+				if len(job.pids) > 0 {
+					staleJobsWithProcesses++
+				}
+				staleLabels := map[string]string{"job_id": jobID}
+				if c.includeUserLabel {
+					staleLabels["user"] = c.resolveJobUser(ctx, jobID, "")
+				}
+				out = append(out,
+					metrics.Metric{Name: "slurm_job_stale_info", Labels: staleLabels, Value: 1},
+					metrics.Metric{Name: "slurm_job_stale_processes", Labels: staleLabels, Value: float64(len(job.pids))},
+				)
+				if job.memoryBytes > 0 {
+					out = append(out, metrics.Metric{Name: "slurm_job_stale_cgroup_memory_current_bytes", Labels: staleLabels, Value: job.memoryBytes})
+				}
+				continue
+			}
+		}
 		if _, ok := jobs[jobID]; !ok {
 			jobs[jobID] = &jobAgg{}
 		}
@@ -268,6 +318,13 @@ func (c *Collector) collectJobProcesses(ctx context.Context) []metrics.Metric {
 				jobs[jobID].writeBytes += float64(writeBytes)
 			}
 		}
+	}
+	if runningJobsKnown {
+		out = append(out,
+			metrics.Metric{Name: "slurm_job_stale_cgroups", Labels: map[string]string{"method": method}, Value: float64(staleJobs)},
+			metrics.Metric{Name: "slurm_job_stale_cgroups_with_processes", Labels: map[string]string{"method": method}, Value: float64(staleJobsWithProcesses)},
+			metrics.Metric{Name: "slurm_job_stale_empty_cgroups", Labels: map[string]string{"method": method}, Value: float64(staleEmptyJobs)},
+		)
 	}
 	for jobID, agg := range jobs {
 		labels := map[string]string{"job_id": jobID}

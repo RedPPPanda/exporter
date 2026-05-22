@@ -984,10 +984,10 @@ accelerator_custom:
 ```yaml
 ipmi:
   enabled: true
-  interval: 300s
-  timeout: 15s
+  interval: 600s
+  timeout: 30s
   command: "ipmitool"
-  mode: "sensor"
+  mode: "sensor list"
   include_sensors:
     - ".*Temp.*"
     - ".*Fan.*"
@@ -999,15 +999,15 @@ ipmi:
 参数：
 
 - `command`：`ipmitool` 路径。
-- `mode`：传给 `ipmitool` 的子命令，默认 `sensor`。
+- `mode`：传给 `ipmitool` 的参数字符串，默认 `sensor list`，会拆成 `ipmitool sensor list` 执行。
 - `include_sensors`：sensor 名称正则白名单，空列表表示不过滤。默认只保留温度、风扇、功率、电压类 sensor。
 - `exclude_sensors`：sensor 名称正则黑名单，优先级高于白名单。
-- 默认采集间隔为 300s，因为 BMC/IPMI 查询通常比 procfs/sysfs 慢且更重。
+- 默认采集间隔为 600s，因为 BMC/IPMI 查询通常比 procfs/sysfs 慢且更重。常驻服务模式下 Prometheus 只读取 exporter 内存里的上次采集结果，不会在 HTTP 请求路径上直接执行 `ipmitool`。
 
 默认执行：
 
 ```bash
-ipmitool sensor
+ipmitool sensor list
 ```
 
 采集内容：
@@ -1083,6 +1083,7 @@ slurm:
 - `include_user_label`：是否在 Slurm job/process 指标里带 `user` label。这里的 user 来自 Slurm 或 UID 解析，不是 users collector 的登录状态判断。
 - `process_discovery.methods`：作业进程发现顺序。默认先 `cgroup`，无结果再回退 `environ`。
 - `cgroup.enabled`：是否启用 Slurm cgroup 进程发现。
+- 进程级指标默认只展开 `squeue -w <node> -t RUNNING` 仍认为运行中的 job。cgroup 里残留但 Slurm 不再认为运行的 job 会输出 stale 指标，不再展开成大量 `processes=0`、`rss=0` 的历史 job 指标。
 - `cgroup.roots`：Slurm cgroup 搜索根路径，不同集群可以按实际路径调整。
 - `cgroup.max_walk_depth`：每个 root 的最大递归深度，默认 10，防止兜底 root 扫描过深。
 - `cgroup.job_dir_patterns`：从 cgroup 路径中提取 job id 的正则，取第一个捕获组。
@@ -1166,6 +1167,12 @@ node_ext_slurm_job_process_read_bytes_total{job_id="12345",user="alice",pid="123
 node_ext_slurm_job_process_write_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
 node_ext_slurm_job_process_discovery_jobs{method="cgroup"}
 node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
+node_ext_slurm_job_stale_cgroups{method="cgroup"}
+node_ext_slurm_job_stale_cgroups_with_processes{method="cgroup"}
+node_ext_slurm_job_stale_empty_cgroups{method="cgroup"}
+node_ext_slurm_job_stale_info{job_id="12345",user="unknown"}
+node_ext_slurm_job_stale_processes{job_id="12345",user="unknown"}
+node_ext_slurm_job_stale_cgroup_memory_current_bytes{job_id="12345",user="unknown"}
 ```
 
 job 级聚合指标：
@@ -1274,6 +1281,9 @@ node_ext_slurm_program_processes{program="vasp",user="alice",state="running"}
 node_ext_slurm_program_job_info{job_id="12345",program="vasp",user="alice",state="running"}
 node_ext_slurm_program_job_processes{job_id="12345",program="vasp",user="alice",state="running"}
 node_ext_slurm_program_jobs_discovered
+node_ext_slurm_program_jobs_running_discovered
+node_ext_slurm_program_stale_jobs
+node_ext_slurm_program_stale_jobs_with_processes
 ```
 
 可选高基数指标：

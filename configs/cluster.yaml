@@ -200,10 +200,10 @@ collectors:
         labels: {}
     ipmi:
         enabled: false
-        interval: 5m0s
-        timeout: 15s
+        interval: 10m0s
+        timeout: 30s
         command: ipmitool
-        mode: sensor
+        mode: sensor list
         include_sensors:
             - .*Temp.*
             - .*Fan.*

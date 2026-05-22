@@ -92,8 +92,17 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	programJobs := map[string]int{}
 	programProcs := map[string]int{}
 	var out []metrics.Metric
+	staleJobs := 0
+	staleJobsWithProcesses := 0
 	for jobID, pids := range jobs {
-		info := sq[jobID]
+		info, running := sq[jobID]
+		if !running {
+			staleJobs++
+			if len(pids) > 0 {
+				staleJobsWithProcesses++
+			}
+			continue
+		}
 		agg := &jobAgg{program: "other", user: info.user, state: info.state, commands: map[string]int{}}
 		if agg.state == "" {
 			agg.state = "unknown"
@@ -126,6 +135,10 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		programJobs[key]++
 		programProcs[key] += agg.processes
 	}
+	out = append(out,
+		metrics.Metric{Name: "slurm_program_stale_jobs", Value: float64(staleJobs)},
+		metrics.Metric{Name: "slurm_program_stale_jobs_with_processes", Value: float64(staleJobsWithProcesses)},
+	)
 	for key, count := range programJobs {
 		parts := strings.Split(key, "\xff")
 		labels := map[string]string{"program": parts[0], "state": parts[2]}
@@ -148,6 +161,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		}
 	}
 	out = append(out, metrics.Metric{Name: "slurm_program_jobs_discovered", Value: float64(len(jobs))})
+	out = append(out, metrics.Metric{Name: "slurm_program_jobs_running_discovered", Value: float64(len(aggs))})
 	return out, nil
 }
 
