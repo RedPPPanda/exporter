@@ -1505,19 +1505,19 @@ slurm_global:
 执行命令：
 
 ```bash
-squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
+squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i|%j|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
 scontrol show nodes
 ```
 
 采集内容：
 
 ```text
-cluster_ext_slurm_job_info{job_id="12345",user="alice",state="running",partition="gpu",reason="node01"}
-cluster_ext_slurm_job_state{job_id="12345",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_nodes_requested{job_id="12345",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_cpus_requested{job_id="12345",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_gres_info{job_id="12345",user="alice",state="running",partition="gpu",gres="gpu:1"}
+cluster_ext_slurm_job_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",reason="node01"}
+cluster_ext_slurm_job_state{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_nodes_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_cpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_gres_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",gres="gpu:1"}
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
 cluster_ext_slurm_node_state{node="gnode01",state="allocated"}

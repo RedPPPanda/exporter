@@ -67,7 +67,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
-	format := "%i|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
+	format := "%i|%j|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
 	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", format}
 	raw, err := collector.RunCommand(ctx, c.squeue, args...)
 	if err != nil {
@@ -81,28 +81,29 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		parts := strings.Split(line, "|")
-		if len(parts) < 12 {
+		if len(parts) < 13 {
 			continue
 		}
 		jobID := strings.TrimSpace(parts[0])
-		user := strings.TrimSpace(parts[1])
-		state := normalizeState(parts[2])
-		partition := strings.TrimSpace(parts[3])
-		reason := strings.TrimSpace(parts[11])
+		jobName := strings.TrimSpace(parts[1])
+		user := strings.TrimSpace(parts[2])
+		state := normalizeState(parts[3])
+		partition := strings.TrimSpace(parts[4])
+		reason := strings.TrimSpace(parts[12])
 		if jobID == "" {
 			continue
 		}
-		labels := map[string]string{"job_id": jobID, "user": user, "state": state, "partition": partition}
+		labels := map[string]string{"job_id": jobID, "job_name": jobName, "user": user, "state": state, "partition": partition}
 		out = append(out,
 			metrics.Metric{Name: "slurm_job_info", Labels: merge(labels, map[string]string{"reason": reason}), Value: 1},
 			metrics.Metric{Name: "slurm_job_state", Labels: labels, Value: 1},
 		)
-		out = appendFloat(out, "slurm_job_nodes_requested", parts[4], labels)
-		out = appendFloat(out, "slurm_job_cpus_requested", parts[5], labels)
-		if mem := parseMemoryMB(parts[6]); mem >= 0 {
+		out = appendFloat(out, "slurm_job_nodes_requested", parts[5], labels)
+		out = appendFloat(out, "slurm_job_cpus_requested", parts[6], labels)
+		if mem := parseMemoryMB(parts[7]); mem >= 0 {
 			out = append(out, metrics.Metric{Name: "slurm_job_memory_requested_megabytes", Labels: labels, Value: mem})
 		}
-		if gres := strings.TrimSpace(parts[7]); gres != "" && gres != "N/A" {
+		if gres := strings.TrimSpace(parts[8]); gres != "" && gres != "N/A" {
 			out = append(out, metrics.Metric{Name: "slurm_job_gres_info", Labels: merge(labels, map[string]string{"gres": gres}), Value: 1})
 		}
 		counts[state+"\xff"+partition]++
