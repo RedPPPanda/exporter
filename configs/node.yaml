@@ -190,7 +190,7 @@ collectors:
         collect_processes: true
         include_user_label: true
         uid_lookup_command: getent
-        uid_cache_ttl: 12h0m0s
+        uid_cache_ttl: 8760h0m0s
     accelerator_custom:
         enabled: false
         interval: 30s
@@ -217,6 +217,7 @@ collectors:
         scontrol: scontrol
         squeue: squeue
         node_name: ""
+        scheduler_refresh_interval: 5m0s
         collect_processes: true
         include_user_label: true
         process_discovery:
@@ -246,7 +247,7 @@ collectors:
             enabled: true
             refresh_interval: 5m0s
             job_user_cache_ttl: 1h0m0s
-            uid_cache_ttl: 12h0m0s
+            uid_cache_ttl: 8760h0m0s
             uid_negative_cache_ttl: 5m0s
             uid_lookup_command: getent
     slurm_program:
@@ -258,6 +259,7 @@ collectors:
         include_process_info: false
         max_processes_per_job: 20
         squeue: squeue
+        node_name: ""
         states:
             - RUNNING
             - COMPLETING
@@ -459,7 +461,7 @@ collectors:
         identity_cache:
             enabled: false
             command: getent
-            positive_ttl: 168h0m0s
+            positive_ttl: 8760h0m0s
             negative_ttl: 1h0m0s
             persist_path: /var/lib/cluster-metrics-exporter/gpfs_identity_cache.json
             max_lookups_per_collect: 500

@@ -859,7 +859,7 @@ nvidia:
   collect_processes: true
   include_user_label: true
   uid_lookup_command: "getent"
-  uid_cache_ttl: 12h
+  uid_cache_ttl: 8760h
 ```
 
 参数：
@@ -869,7 +869,7 @@ nvidia:
 - `collect_processes`：是否采集 `nvidia-smi --query-compute-apps`，用于进程级 GPU 显存和 Slurm job GPU 显存聚合。
 - `include_user_label`：进程和 job GPU 指标是否带 `user` label。
 - `uid_lookup_command`：进程 UID 到用户名的解析命令，默认 `getent`。为空时直接使用 UID 字符串，避免访问 NSS/LDAP。
-- `uid_cache_ttl`：UID 解析缓存时间，默认 12h。
+- `uid_cache_ttl`：UID 解析缓存时间。UID/GID 一般近似静态，默认 8760h（约 1 年），减少 NSS/LDAP 查询。
 
 执行命令：
 
@@ -1044,6 +1044,7 @@ slurm:
   scontrol: "scontrol"
   squeue: "squeue"
   node_name: ""
+  scheduler_refresh_interval: 300s
   collect_processes: true
   include_user_label: true
   process_discovery:
@@ -1073,7 +1074,7 @@ slurm:
     enabled: true
     refresh_interval: 300s
     job_user_cache_ttl: 1h
-    uid_cache_ttl: 12h
+    uid_cache_ttl: 8760h
     uid_negative_cache_ttl: 5m
     uid_lookup_command: "getent"
 ```
@@ -1083,6 +1084,7 @@ slurm:
 - `scontrol`：`scontrol` 命令路径。
 - `squeue`：`squeue` 命令路径。
 - `node_name`：Slurm 节点名。为空时使用系统 hostname。
+- `scheduler_refresh_interval`：节点侧访问 Slurm 管理端的最小间隔。`scontrol show node` 和 `squeue -w <node>` 结果会在 exporter 内存里缓存，默认 300s，避免 1000 节点规模下每 30s 放大查询压力。
 - `collect_processes`：是否采集本节点 Slurm 作业进程级指标。
 - `include_user_label`：是否在 Slurm job/process 指标里带 `user` label。这里的 user 来自 Slurm 或 UID 解析，不是 users collector 的登录状态判断。
 - `process_discovery.methods`：作业进程发现顺序。默认先 `cgroup`，无结果再回退 `environ`。
@@ -1094,9 +1096,9 @@ slurm:
 - `cgroup.proc_file_patterns`：相对 job cgroup 目录的进程文件 glob，支持 `cgroup.procs` 和 cgroup v1 `tasks`。
 - `cgroup.memory_current_files`：相对 job cgroup 目录的当前内存文件名，用于输出 job cgroup 当前内存。
 - `user_resolve.enabled`：是否启用作业用户解析和缓存。
-- `user_resolve.refresh_interval`：批量刷新 `job_id -> user` 的最小间隔。默认 300s，避免每次采集都打 Slurm。
+- `user_resolve.refresh_interval`：兼容旧配置；未显式设置 `scheduler_refresh_interval` 时会作为 Slurm 调度端查询缓存周期。
 - `user_resolve.job_user_cache_ttl`：`job_id -> user` 缓存有效期。默认 1h。
-- `user_resolve.uid_cache_ttl`：`uid -> user` 成功解析缓存有效期。默认 12h。
+- `user_resolve.uid_cache_ttl`：`uid -> user` 成功解析缓存有效期。默认 8760h（约 1 年）。
 - `user_resolve.uid_negative_cache_ttl`：UID 解析失败时的短缓存有效期。默认 5m。
 - `user_resolve.uid_lookup_command`：UID 兜底解析命令，默认 `getent`。为空时不查 NSS/LDAP，直接使用 UID 字符串。
 
@@ -1118,10 +1120,12 @@ squeue -h -w <node> -t RUNNING -o %i
 squeue -h -w <node> -t RUNNING -o "%i|%u"
 ```
 
+以上 Slurm 管理端查询会按 `scheduler_refresh_interval` 复用缓存；collector 自身仍可 30s 更新本地 cgroup/proc 进程数据。
+
 用户解析优先级：
 
 1. 内存里的 `job_id -> user` 缓存。
-2. 到达 `refresh_interval` 后，批量 `squeue` 刷新当前节点 running job 的用户映射。
+2. 调度端快照刷新时，通过按节点过滤的 `squeue` 同步当前 running job 用户映射。
 3. 如果 Slurm 没返回该 job，则从进程 `/proc/<pid>/status` 取 UID。
 4. UID 通过 `getent passwd <uid>` 解析用户名，并按 `uid_cache_ttl` 缓存。
 5. 如果解析失败，按 `uid_negative_cache_ttl` 缓存 UID 字符串，避免频繁打 NSS/LDAP。
@@ -1233,6 +1237,7 @@ slurm_program:
   include_process_info: false
   max_processes_per_job: 20
   squeue: "squeue"
+  node_name: ""
   states:
     - RUNNING
     - COMPLETING
@@ -1267,6 +1272,14 @@ slurm_program:
       - pattern: "^vasp($|[._-].*)"
         program: "vasp"
 ```
+
+`slurm_program` 的 `squeue` 默认也按本节点过滤：
+
+```bash
+squeue -h -w <node> -t RUNNING,COMPLETING -o "%i|%u|%T"
+```
+
+这样不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
 
 识别逻辑：
 

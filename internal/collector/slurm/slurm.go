@@ -15,19 +15,27 @@ import (
 )
 
 type Collector struct {
-	scontrol         string
-	squeue           string
-	nodeName         string
-	collectProcesses bool
-	includeUserLabel bool
-	processMethods   []string
-	cgroup           config.SlurmCgroupConfig
-	jobDirPatterns   []*regexp.Regexp
-	userResolve      config.SlurmUserResolveConfig
-	procPrev         map[string]procSample
-	jobUserCache     map[string]cacheEntry
-	uidUserCache     map[string]cacheEntry
-	lastUserRefresh  time.Time
+	scontrol                 string
+	squeue                   string
+	nodeName                 string
+	schedulerRefreshInterval time.Duration
+	collectProcesses         bool
+	includeUserLabel         bool
+	processMethods           []string
+	cgroup                   config.SlurmCgroupConfig
+	jobDirPatterns           []*regexp.Regexp
+	userResolve              config.SlurmUserResolveConfig
+	schedulerCache           schedulerSnapshot
+	procPrev                 map[string]procSample
+	jobUserCache             map[string]cacheEntry
+	uidUserCache             map[string]cacheEntry
+}
+
+type schedulerSnapshot struct {
+	fields          map[string]string
+	runningJobUsers map[string]string
+	runningKnown    bool
+	at              time.Time
 }
 
 type procSample struct {
@@ -63,11 +71,14 @@ func New(cfg config.SlurmConfig) *Collector {
 	if cfg.UserResolve.RefreshInterval.Duration == 0 {
 		cfg.UserResolve.RefreshInterval.Duration = 5 * time.Minute
 	}
+	if cfg.SchedulerRefreshInterval.Duration == 0 {
+		cfg.SchedulerRefreshInterval.Duration = cfg.UserResolve.RefreshInterval.Duration
+	}
 	if cfg.UserResolve.JobUserCacheTTL.Duration == 0 {
 		cfg.UserResolve.JobUserCacheTTL.Duration = time.Hour
 	}
 	if cfg.UserResolve.UIDCacheTTL.Duration == 0 {
-		cfg.UserResolve.UIDCacheTTL.Duration = 12 * time.Hour
+		cfg.UserResolve.UIDCacheTTL.Duration = 365 * 24 * time.Hour
 	}
 	if cfg.UserResolve.UIDNegativeCacheTTL.Duration == 0 {
 		cfg.UserResolve.UIDNegativeCacheTTL.Duration = 5 * time.Minute
@@ -85,18 +96,19 @@ func New(cfg config.SlurmConfig) *Collector {
 		cfg.Cgroup.MaxWalkDepth = 10
 	}
 	return &Collector{
-		scontrol:         cfg.Scontrol,
-		squeue:           cfg.Squeue,
-		nodeName:         cfg.NodeName,
-		collectProcesses: cfg.CollectProcesses,
-		includeUserLabel: cfg.IncludeUserLabel,
-		processMethods:   cfg.ProcessDiscovery.Methods,
-		cgroup:           cfg.Cgroup,
-		jobDirPatterns:   collector.CompileRegexps(cfg.Cgroup.JobDirPatterns),
-		userResolve:      cfg.UserResolve,
-		procPrev:         map[string]procSample{},
-		jobUserCache:     map[string]cacheEntry{},
-		uidUserCache:     map[string]cacheEntry{},
+		scontrol:                 cfg.Scontrol,
+		squeue:                   cfg.Squeue,
+		nodeName:                 cfg.NodeName,
+		schedulerRefreshInterval: cfg.SchedulerRefreshInterval.Duration,
+		collectProcesses:         cfg.CollectProcesses,
+		includeUserLabel:         cfg.IncludeUserLabel,
+		processMethods:           cfg.ProcessDiscovery.Methods,
+		cgroup:                   cfg.Cgroup,
+		jobDirPatterns:           collector.CompileRegexps(cfg.Cgroup.JobDirPatterns),
+		userResolve:              cfg.UserResolve,
+		procPrev:                 map[string]procSample{},
+		jobUserCache:             map[string]cacheEntry{},
+		uidUserCache:             map[string]cacheEntry{},
 	}
 }
 
@@ -108,15 +120,16 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		host, _ := os.Hostname()
 		node = host
 	}
-	out, err := collector.RunCommand(ctx, c.scontrol, "show", "node", node)
+	snapshot, err := c.schedulerSnapshot(ctx, node)
 	if err != nil {
 		return nil, err
 	}
-	fields := parseKV(out)
+	fields := snapshot.fields
 	labels := map[string]string{"node": node}
 	var ms []metrics.Metric
 	ms = append(ms,
 		metrics.Metric{Name: "slurm_node_info", Labels: labels, Value: 1},
+		metrics.Metric{Name: "slurm_scheduler_cache_age_seconds", Labels: labels, Value: time.Since(snapshot.at).Seconds()},
 	)
 	if state := fields["State"]; state != "" {
 		base := strings.Split(state, "+")[0]
@@ -135,19 +148,44 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	if gres := fields["Gres"]; gres != "" {
 		ms = append(ms, metrics.Metric{Name: "slurm_node_gres_info", Labels: map[string]string{"node": node, "gres": gres}, Value: 1})
 	}
-	runningJobUsers, err := c.runningJobUsers(ctx, node)
-	runningJobsKnown := err == nil
+	runningJobUsers := snapshot.runningJobUsers
+	runningJobsKnown := snapshot.runningKnown
 	if runningJobsKnown {
 		ms = append(ms, metrics.Metric{Name: "slurm_node_jobs_running", Labels: labels, Value: float64(len(runningJobUsers))})
 		c.refreshJobUsersFromMap(runningJobUsers)
 	}
 	if c.collectProcesses {
-		if !runningJobsKnown {
-			c.refreshJobUsers(ctx, node, false)
-		}
 		ms = append(ms, c.collectJobProcesses(ctx, runningJobUsers, runningJobsKnown)...)
 	}
 	return ms, nil
+}
+
+func (c *Collector) schedulerSnapshot(ctx context.Context, node string) (schedulerSnapshot, error) {
+	now := time.Now()
+	if c.schedulerCache.fields != nil && now.Sub(c.schedulerCache.at) < c.schedulerRefreshInterval {
+		return c.schedulerCache, nil
+	}
+	out, err := collector.RunCommand(ctx, c.scontrol, "show", "node", node)
+	if err != nil {
+		if c.schedulerCache.fields != nil {
+			return c.schedulerCache, nil
+		}
+		return schedulerSnapshot{}, err
+	}
+	snap := schedulerSnapshot{
+		fields:          parseKV(out),
+		runningJobUsers: map[string]string{},
+		at:              now,
+	}
+	if jobs, err := c.runningJobUsers(ctx, node); err == nil {
+		snap.runningJobUsers = jobs
+		snap.runningKnown = true
+	} else if c.schedulerCache.fields != nil {
+		snap.runningJobUsers = c.schedulerCache.runningJobUsers
+		snap.runningKnown = c.schedulerCache.runningKnown
+	}
+	c.schedulerCache = snap
+	return snap, nil
 }
 
 func (c *Collector) runningJobUsers(ctx context.Context, node string) (map[string]string, error) {
@@ -169,28 +207,6 @@ func (c *Collector) runningJobUsers(ctx context.Context, node string) (map[strin
 	return jobs, nil
 }
 
-func (c *Collector) refreshJobUsers(ctx context.Context, node string, force bool) {
-	if !c.userResolve.Enabled || !c.includeUserLabel {
-		return
-	}
-	now := time.Now()
-	if !force && !c.lastUserRefresh.IsZero() && now.Sub(c.lastUserRefresh) < c.userResolve.RefreshInterval.Duration {
-		return
-	}
-	out, err := collector.RunCommand(ctx, c.squeue, "-h", "-w", node, "-t", "RUNNING", "-o", "%i|%u")
-	if err != nil {
-		return
-	}
-	for _, line := range strings.Split(out, "\n") {
-		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-			continue
-		}
-		c.jobUserCache[parts[0]] = cacheEntry{value: parts[1], expiresAt: now.Add(c.userResolve.JobUserCacheTTL.Duration)}
-	}
-	c.lastUserRefresh = now
-}
-
 func (c *Collector) refreshJobUsersFromMap(users map[string]string) {
 	if !c.userResolve.Enabled || !c.includeUserLabel || len(users) == 0 {
 		return
@@ -201,7 +217,6 @@ func (c *Collector) refreshJobUsersFromMap(users map[string]string) {
 			c.jobUserCache[jobID] = cacheEntry{value: user, expiresAt: now.Add(c.userResolve.JobUserCacheTTL.Duration)}
 		}
 	}
-	c.lastUserRefresh = now
 }
 
 func parseKV(out string) map[string]string {

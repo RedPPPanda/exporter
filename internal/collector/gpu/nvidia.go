@@ -39,7 +39,7 @@ func NewNVIDIA(cfg config.NVIDIAConfig) *NVIDIA {
 		cfg.Command = "nvidia-smi"
 	}
 	if cfg.UIDCacheTTL.Duration == 0 {
-		cfg.UIDCacheTTL.Duration = 12 * time.Hour
+		cfg.UIDCacheTTL.Duration = 365 * 24 * time.Hour
 	}
 	if cfg.Profile == "" {
 		cfg.Profile = "extended"

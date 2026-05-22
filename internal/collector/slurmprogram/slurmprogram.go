@@ -19,6 +19,7 @@ type Collector struct {
 	includeProcessInfo bool
 	maxProcessesPerJob int
 	squeue             string
+	nodeName           string
 	states             []string
 	cgroup             config.SlurmCgroupConfig
 	jobDirPatterns     []*regexp.Regexp
@@ -48,6 +49,10 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 	if cfg.Squeue == "" {
 		cfg.Squeue = "squeue"
 	}
+	if cfg.NodeName == "" {
+		host, _ := os.Hostname()
+		cfg.NodeName = host
+	}
 	if len(cfg.States) == 0 {
 		cfg.States = []string{"RUNNING", "COMPLETING"}
 	}
@@ -74,7 +79,7 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 			rules = append(rules, regexRule{re: re, program: r.Program})
 		}
 	}
-	return &Collector{includeUserLabel: cfg.IncludeUserLabel, includeJobInfo: cfg.IncludeJobInfo, includeProcessInfo: cfg.IncludeProcessInfo, maxProcessesPerJob: cfg.MaxProcessesPerJob, squeue: cfg.Squeue, states: cfg.States, cgroup: cfg.Cgroup, jobDirPatterns: collector.CompileRegexps(cfg.Cgroup.JobDirPatterns), ignore: ignore, exact: exact, regex: rules}
+	return &Collector{includeUserLabel: cfg.IncludeUserLabel, includeJobInfo: cfg.IncludeJobInfo, includeProcessInfo: cfg.IncludeProcessInfo, maxProcessesPerJob: cfg.MaxProcessesPerJob, squeue: cfg.Squeue, nodeName: cfg.NodeName, states: cfg.States, cgroup: cfg.Cgroup, jobDirPatterns: collector.CompileRegexps(cfg.Cgroup.JobDirPatterns), ignore: ignore, exact: exact, regex: rules}
 }
 
 func (c *Collector) Name() string { return "slurm_program" }
@@ -200,7 +205,11 @@ func (c *Collector) classifyPID(pid int) (string, string) {
 
 func (c *Collector) squeueJobs(ctx context.Context) map[string]jobInfo {
 	out := map[string]jobInfo{}
-	raw, err := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", "%i|%u|%T")
+	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", "%i|%u|%T"}
+	if c.nodeName != "" {
+		args = append([]string{"-h", "-w", c.nodeName}, args[1:]...)
+	}
+	raw, err := collector.RunCommand(ctx, c.squeue, args...)
 	if err != nil {
 		return out
 	}

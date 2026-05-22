@@ -207,15 +207,16 @@ type IPMIConfig struct {
 }
 
 type SlurmConfig struct {
-	CollectorConfig  `yaml:",inline"`
-	Scontrol         string                      `yaml:"scontrol"`
-	Squeue           string                      `yaml:"squeue"`
-	NodeName         string                      `yaml:"node_name"`
-	CollectProcesses bool                        `yaml:"collect_processes"`
-	IncludeUserLabel bool                        `yaml:"include_user_label"`
-	ProcessDiscovery SlurmProcessDiscoveryConfig `yaml:"process_discovery"`
-	Cgroup           SlurmCgroupConfig           `yaml:"cgroup"`
-	UserResolve      SlurmUserResolveConfig      `yaml:"user_resolve"`
+	CollectorConfig          `yaml:",inline"`
+	Scontrol                 string                      `yaml:"scontrol"`
+	Squeue                   string                      `yaml:"squeue"`
+	NodeName                 string                      `yaml:"node_name"`
+	SchedulerRefreshInterval Duration                    `yaml:"scheduler_refresh_interval"`
+	CollectProcesses         bool                        `yaml:"collect_processes"`
+	IncludeUserLabel         bool                        `yaml:"include_user_label"`
+	ProcessDiscovery         SlurmProcessDiscoveryConfig `yaml:"process_discovery"`
+	Cgroup                   SlurmCgroupConfig           `yaml:"cgroup"`
+	UserResolve              SlurmUserResolveConfig      `yaml:"user_resolve"`
 }
 
 type SlurmProcessDiscoveryConfig struct {
@@ -247,6 +248,7 @@ type SlurmProgramConfig struct {
 	IncludeProcessInfo bool                    `yaml:"include_process_info"`
 	MaxProcessesPerJob int                     `yaml:"max_processes_per_job"`
 	Squeue             string                  `yaml:"squeue"`
+	NodeName           string                  `yaml:"node_name"`
 	States             []string                `yaml:"states"`
 	Cgroup             SlurmCgroupConfig       `yaml:"cgroup"`
 	Rules              SlurmProgramRulesConfig `yaml:"rules"`
@@ -385,16 +387,17 @@ func Default() Config {
 			PCIeAER:     PCIeAERConfig{CollectorConfig: CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Roots: []string{"/sys/devices"}, MaxWalkDepth: 12},
 			NetdevStats: NetdevStatsConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^cni.*", "^flannel.*", "^br-.*", "^virbr.*", "^tap.*", "^tun.*", "^wg.*"}, IncludeStats: []string{"rx_errors", "tx_errors", "rx_dropped", "tx_dropped", "rx_crc_errors", "rx_frame_errors", "tx_carrier_errors", "collisions"}},
 			OOM:         OOMConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Sources: []string{"journal", "dmesg"}, JournalCommand: "journalctl", DmesgCommand: "dmesg", Since: "10m", MaxMessages: 20},
-			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{12 * time.Hour}},
+			NVIDIA:      NVIDIAConfig{CollectorConfig: enabled(30*time.Second, 10*time.Second), Command: "nvidia-smi", Profile: "extended", CollectProcesses: true, IncludeUserLabel: true, UIDLookupCommand: "getent", UIDCacheTTL: Duration{365 * 24 * time.Hour}},
 			Accelerator: CustomCommandConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{5 * time.Second}}, Parser: "reserved"},
 			IPMI:        IPMIConfig{CollectorConfig: enabled(600*time.Second, 30*time.Second), Command: "ipmitool", Mode: "sensor list", IncludeSensors: []string{".*Temp.*", ".*Fan.*", ".*Power.*", ".*Volt.*"}},
 			Slurm: SlurmConfig{
-				CollectorConfig:  enabled(30*time.Second, 10*time.Second),
-				Scontrol:         "scontrol",
-				Squeue:           "squeue",
-				CollectProcesses: true,
-				IncludeUserLabel: true,
-				ProcessDiscovery: SlurmProcessDiscoveryConfig{Methods: []string{"cgroup", "environ"}},
+				CollectorConfig:          enabled(30*time.Second, 10*time.Second),
+				Scontrol:                 "scontrol",
+				Squeue:                   "squeue",
+				SchedulerRefreshInterval: Duration{5 * time.Minute},
+				CollectProcesses:         true,
+				IncludeUserLabel:         true,
+				ProcessDiscovery:         SlurmProcessDiscoveryConfig{Methods: []string{"cgroup", "environ"}},
 				Cgroup: SlurmCgroupConfig{
 					Enabled: true,
 					Roots: []string{
@@ -420,7 +423,7 @@ func Default() Config {
 					Enabled:             true,
 					RefreshInterval:     Duration{5 * time.Minute},
 					JobUserCacheTTL:     Duration{time.Hour},
-					UIDCacheTTL:         Duration{12 * time.Hour},
+					UIDCacheTTL:         Duration{365 * 24 * time.Hour},
 					UIDNegativeCacheTTL: Duration{5 * time.Minute},
 					UIDLookupCommand:    "getent",
 				},
@@ -509,7 +512,7 @@ func Default() Config {
 				IdentityCache: GPFSAPIIdentityCacheConfig{
 					Enabled:              false,
 					Command:              "getent",
-					PositiveTTL:          Duration{168 * time.Hour},
+					PositiveTTL:          Duration{365 * 24 * time.Hour},
 					NegativeTTL:          Duration{time.Hour},
 					PersistPath:          "/var/lib/cluster-metrics-exporter/gpfs_identity_cache.json",
 					MaxLookupsPerCollect: 500,

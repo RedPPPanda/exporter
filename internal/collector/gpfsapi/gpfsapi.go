@@ -123,7 +123,7 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 		cfg.IdentityCache.Command = "getent"
 	}
 	if cfg.IdentityCache.PositiveTTL.Duration == 0 {
-		cfg.IdentityCache.PositiveTTL.Duration = 168 * time.Hour
+		cfg.IdentityCache.PositiveTTL.Duration = 365 * 24 * time.Hour
 	}
 	if cfg.IdentityCache.NegativeTTL.Duration == 0 {
 		cfg.IdentityCache.NegativeTTL.Duration = time.Hour

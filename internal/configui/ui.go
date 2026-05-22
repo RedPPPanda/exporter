@@ -611,11 +611,12 @@ func (ui *UI) editSlurm() {
 		fmt.Println("2. scontrol:", s.Scontrol)
 		fmt.Println("3. squeue:", s.Squeue)
 		fmt.Println("4. node_name:", s.NodeName)
-		fmt.Println("5. collect_processes:", s.CollectProcesses)
-		fmt.Println("6. include_user_label:", s.IncludeUserLabel)
-		fmt.Println("7. process_discovery.methods")
-		fmt.Println("8. cgroup")
-		fmt.Println("9. user_resolve")
+		fmt.Println("5. scheduler_refresh_interval:", s.SchedulerRefreshInterval.Duration)
+		fmt.Println("6. collect_processes:", s.CollectProcesses)
+		fmt.Println("7. include_user_label:", s.IncludeUserLabel)
+		fmt.Println("8. process_discovery.methods")
+		fmt.Println("9. cgroup")
+		fmt.Println("10. user_resolve")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -630,16 +631,19 @@ func (ui *UI) editSlurm() {
 			s.NodeName = ui.promptDefault("node_name", s.NodeName)
 			ui.dirty = true
 		case "5":
-			s.CollectProcesses = ui.promptBool("collect_processes", s.CollectProcesses)
+			s.SchedulerRefreshInterval.Duration = ui.promptDuration("scheduler_refresh_interval", s.SchedulerRefreshInterval.Duration)
 			ui.dirty = true
 		case "6":
-			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
+			s.CollectProcesses = ui.promptBool("collect_processes", s.CollectProcesses)
 			ui.dirty = true
 		case "7":
-			ui.editStringList("methods", &s.ProcessDiscovery.Methods)
+			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
+			ui.dirty = true
 		case "8":
-			ui.editSlurmCgroup()
+			ui.editStringList("methods", &s.ProcessDiscovery.Methods)
 		case "9":
+			ui.editSlurmCgroup()
+		case "10":
 			ui.editSlurmUserResolve()
 		case "b":
 			return
@@ -728,11 +732,12 @@ func (ui *UI) editSlurmProgram() {
 		fmt.Println("4. include_process_info:", c.IncludeProcessInfo)
 		fmt.Println("5. max_processes_per_job:", c.MaxProcessesPerJob)
 		fmt.Println("6. squeue:", c.Squeue)
-		fmt.Println("7. states")
-		fmt.Println("8. cgroup")
-		fmt.Println("9. rules.ignore_bases")
-		fmt.Println("10. rules.exact")
-		fmt.Println("11. rules.regex")
+		fmt.Println("7. node_name:", c.NodeName)
+		fmt.Println("8. states")
+		fmt.Println("9. cgroup")
+		fmt.Println("10. rules.ignore_bases")
+		fmt.Println("11. rules.exact")
+		fmt.Println("12. rules.regex")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -753,14 +758,17 @@ func (ui *UI) editSlurmProgram() {
 			c.Squeue = ui.promptDefault("squeue", c.Squeue)
 			ui.dirty = true
 		case "7":
-			ui.editStringList("states", &c.States)
+			c.NodeName = ui.promptDefault("node_name", c.NodeName)
+			ui.dirty = true
 		case "8":
-			ui.editSlurmProgramCgroup()
+			ui.editStringList("states", &c.States)
 		case "9":
-			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+			ui.editSlurmProgramCgroup()
 		case "10":
-			ui.editStringMap("rules.exact", &c.Rules.Exact)
+			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
 		case "11":
+			ui.editStringMap("rules.exact", &c.Rules.Exact)
+		case "12":
 			ui.editSlurmProgramRegexRules()
 		case "b":
 			return
