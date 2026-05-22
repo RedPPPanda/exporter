@@ -309,7 +309,9 @@ func (ui *UI) editMetrics() {
 		ui.clear()
 		fmt.Println("metrics")
 		fmt.Println("1. prefix:", ui.cfg.Metrics.Prefix)
-		fmt.Println("2. endpoints")
+		fmt.Println("2. groups")
+		ui.printMetricGroups("   ")
+		fmt.Println("3. endpoints")
 		for i, endpoint := range ui.cfg.Metrics.Endpoints {
 			fmt.Printf("   %d. %s groups=[%s] collectors=[%s]\n",
 				i+1,
@@ -324,10 +326,68 @@ func (ui *UI) editMetrics() {
 			ui.cfg.Metrics.Prefix = ui.promptDefault("prefix", ui.cfg.Metrics.Prefix)
 			ui.dirty = true
 		case "2":
+			ui.editMetricsGroups()
+		case "3":
 			ui.editMetricsEndpoints()
 		case "b":
 			return
 		}
+	}
+}
+
+func (ui *UI) editMetricsGroups() {
+	if ui.cfg.Metrics.Groups == nil {
+		ui.cfg.Metrics.Groups = map[string][]string{}
+	}
+	for {
+		ui.clear()
+		fmt.Println("metrics.groups")
+		keys := sortedStringSliceMapKeys(ui.cfg.Metrics.Groups)
+		for i, key := range keys {
+			fmt.Printf("%d. %s=[%s]\n", i+1, key, strings.Join(ui.cfg.Metrics.Groups[key], ","))
+		}
+		fmt.Println()
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			key := ui.prompt("group name")
+			if key != "" {
+				ui.cfg.Metrics.Groups[key] = parseCSV(ui.prompt("collectors, comma-separated"))
+				ui.dirty = true
+			}
+		case "e":
+			idx := ui.promptIndex(len(keys))
+			if idx >= 0 {
+				oldKey := keys[idx]
+				newKey := ui.promptDefault("group name", oldKey)
+				values := append([]string(nil), ui.cfg.Metrics.Groups[oldKey]...)
+				if newKey != oldKey {
+					delete(ui.cfg.Metrics.Groups, oldKey)
+				}
+				ui.cfg.Metrics.Groups[newKey] = values
+				ui.editStringList("collectors in "+newKey, &values)
+				ui.cfg.Metrics.Groups[newKey] = values
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(keys))
+			if idx >= 0 && ui.confirm("确认删除") {
+				delete(ui.cfg.Metrics.Groups, keys[idx])
+				ui.dirty = true
+			}
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) printMetricGroups(prefix string) {
+	keys := sortedStringSliceMapKeys(ui.cfg.Metrics.Groups)
+	for _, key := range keys {
+		fmt.Printf("%s%s=[%s]\n", prefix, key, strings.Join(ui.cfg.Metrics.Groups[key], ","))
 	}
 }
 
@@ -1754,6 +1814,15 @@ func redact(value string) string {
 }
 
 func sortedMapKeys(values map[string]string) []string {
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func sortedStringSliceMapKeys(values map[string][]string) []string {
 	keys := make([]string, 0, len(values))
 	for key := range values {
 		keys = append(keys, key)

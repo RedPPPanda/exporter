@@ -3,6 +3,32 @@ server:
     metrics_path: /metrics
 metrics:
     prefix: node_ext
+    groups:
+        fast:
+            - system
+            - network
+            - diskstats
+            - pressure
+            - vmstat
+            - sockstat
+            - ethtool
+            - netstat
+            - filesystem
+            - ib
+            - nvidia
+        jobs:
+            - slurm
+            - slurm_program
+        slow:
+            - textfile
+            - checks
+            - services
+            - edac
+            - pcie_aer
+            - netdev_stats
+            - oom
+            - ipmi
+            - users
     endpoints:
         - path: /metrics/fast
           groups:

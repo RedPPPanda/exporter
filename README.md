@@ -300,6 +300,32 @@ server:
 ```yaml
 metrics:
   prefix: "node_ext"
+  groups:
+    fast:
+      - system
+      - network
+      - diskstats
+      - pressure
+      - vmstat
+      - sockstat
+      - ethtool
+      - netstat
+      - filesystem
+      - ib
+      - nvidia
+    slow:
+      - textfile
+      - checks
+      - services
+      - edac
+      - pcie_aer
+      - netdev_stats
+      - oom
+      - ipmi
+      - users
+    jobs:
+      - slurm
+      - slurm_program
   endpoints:
     - path: /metrics/fast
       groups:
@@ -313,9 +339,11 @@ metrics:
 ```
 
 - `prefix`：所有指标名前缀。最终格式为 `<prefix>_<metric_name>`。
+- `groups`：自定义 collector 分组。endpoint 引用 `groups` 时会按这里的列表展开，因此可以把任意 collector 移到新的或已有的分组里。
+- `groups.<name>`：该分组包含的 collector 名称列表。只会输出当前二进制中已注册且已启用的 collector；写入未启用的 collector 不会产生指标。
 - `endpoints`：自定义 metrics 路径，用于把多个 collector 组合到一个 endpoint，或给单个 collector 起一个更短的路径。
 - `endpoints[].path`：自定义 HTTP 路径，必须以 `/` 开头。
-- `endpoints[].groups`：按预置分组选择 collector。节点侧默认分组为 `fast`、`slow`、`jobs`；服务端默认分组为 `cluster`、`slow`。
+- `endpoints[].groups`：按 `metrics.groups` 中的分组选择 collector。节点侧默认分组为 `fast`、`slow`、`jobs`；服务端默认分组为 `cluster`、`slow`。
 - `endpoints[].collectors`：按 collector 名称选择，例如 `system`、`network`、`ipmi`、`slurm`、`nvidia`、`gpfs_api`。
 
 例如：

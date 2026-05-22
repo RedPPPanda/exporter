@@ -173,7 +173,7 @@ func registerMetricsEndpoints(mux *http.ServeMux, store *metrics.Store, runner *
 		if endpoint.Path == "" || registered[endpoint.Path] {
 			continue
 		}
-		sources := runner.SourcesFor(endpoint.Groups, endpoint.Collectors)
+		sources := runner.SourcesForWithGroups(endpoint.Groups, endpoint.Collectors, cfg.Metrics.Groups)
 		registered[endpoint.Path] = true
 		mux.HandleFunc(endpoint.Path, func(w http.ResponseWriter, r *http.Request) {
 			writeMetrics(w, store.RenderSources(sources))

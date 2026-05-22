@@ -80,13 +80,28 @@ func (r *Runner) Sources() []string {
 }
 
 func (r *Runner) SourcesFor(groups, collectors []string) []string {
-	groupSet := stringSet(groups)
+	return r.SourcesForWithGroups(groups, collectors, nil)
+}
+
+func (r *Runner) SourcesForWithGroups(groups, collectors []string, configuredGroups map[string][]string) []string {
+	fallbackGroupSet := map[string]bool{}
 	collectorSet := stringSet(collectors)
+	for _, group := range groups {
+		if configuredCollectors, ok := configuredGroups[group]; ok {
+			for _, collector := range configuredCollectors {
+				if collector != "" {
+					collectorSet[collector] = true
+				}
+			}
+			continue
+		}
+		fallbackGroupSet[group] = true
+	}
 	seen := map[string]bool{}
 	var out []string
 	for _, reg := range r.collectors {
 		name := reg.collector.Name()
-		if (len(groupSet) > 0 && groupSet[reg.group]) || (len(collectorSet) > 0 && collectorSet[name]) {
+		if fallbackGroupSet[reg.group] || collectorSet[name] {
 			if !seen[name] {
 				seen[name] = true
 				out = append(out, name)

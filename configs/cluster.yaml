@@ -3,6 +3,15 @@ server:
     metrics_path: /metrics
 metrics:
     prefix: cluster_ext
+    groups:
+        cluster:
+            - slurm_global
+            - slurm_acct
+            - gpfs_api
+        slow:
+            - services
+            - textfile
+            - checks
     endpoints:
         - path: /metrics/cluster
           groups:

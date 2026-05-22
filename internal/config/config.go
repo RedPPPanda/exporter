@@ -47,6 +47,7 @@ type ServerConfig struct {
 
 type MetricsConfig struct {
 	Prefix    string                  `yaml:"prefix"`
+	Groups    map[string][]string     `yaml:"groups"`
 	Endpoints []MetricsEndpointConfig `yaml:"endpoints"`
 }
 
@@ -380,7 +381,7 @@ type UsersConfig struct {
 func Default() Config {
 	return Config{
 		Server:  ServerConfig{Listen: ":9108", MetricsPath: "/metrics"},
-		Metrics: MetricsConfig{Prefix: "node_ext", Endpoints: defaultNodeEndpoints()},
+		Metrics: MetricsConfig{Prefix: "node_ext", Groups: defaultNodeMetricGroups(), Endpoints: defaultNodeEndpoints()},
 		Runtime: RuntimeConfig{CollectionJitterRatio: 0.1},
 		Collectors: CollectorsConfig{
 			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
@@ -541,6 +542,7 @@ func ClusterDefault() Config {
 	cfg := Default()
 	cfg.Server.Listen = ":9109"
 	cfg.Metrics.Prefix = "cluster_ext"
+	cfg.Metrics.Groups = defaultClusterMetricGroups()
 	cfg.Metrics.Endpoints = defaultClusterEndpoints()
 	cfg.Collectors.System.CollectorConfig.Enabled = false
 	cfg.Collectors.Network.CollectorConfig.Enabled = false
@@ -584,6 +586,21 @@ func defaultClusterEndpoints() []MetricsEndpointConfig {
 	return []MetricsEndpointConfig{
 		{Path: "/metrics/cluster", Groups: []string{"cluster"}},
 		{Path: "/metrics/slow", Groups: []string{"slow"}},
+	}
+}
+
+func defaultNodeMetricGroups() map[string][]string {
+	return map[string][]string{
+		"fast": {"system", "network", "diskstats", "pressure", "vmstat", "sockstat", "ethtool", "netstat", "filesystem", "ib", "nvidia"},
+		"slow": {"textfile", "checks", "services", "edac", "pcie_aer", "netdev_stats", "oom", "ipmi", "users"},
+		"jobs": {"slurm", "slurm_program"},
+	}
+}
+
+func defaultClusterMetricGroups() map[string][]string {
+	return map[string][]string{
+		"cluster": {"slurm_global", "slurm_acct", "gpfs_api"},
+		"slow":    {"services", "textfile", "checks"},
 	}
 }
 
