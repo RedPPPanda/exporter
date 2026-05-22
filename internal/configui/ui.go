@@ -8,7 +8,10 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+	"unicode/utf8"
+	"unsafe"
 
 	"node-metrics-exporter/internal/config"
 )
@@ -1523,14 +1526,12 @@ func (ui *UI) save() error {
 
 func (ui *UI) prompt(label string) string {
 	fmt.Printf("%s: ", label)
-	text, _ := ui.reader.ReadString('\n')
-	return cleanInput(text)
+	return ui.readPromptLine()
 }
 
 func (ui *UI) promptDefault(label, current string) string {
 	fmt.Printf("%s [%s]: ", label, current)
-	text, _ := ui.reader.ReadString('\n')
-	text = cleanInput(text)
+	text := ui.readPromptLine()
 	if text == "" {
 		return current
 	}
@@ -1538,6 +1539,104 @@ func (ui *UI) promptDefault(label, current string) string {
 		return ""
 	}
 	return text
+}
+
+func (ui *UI) readPromptLine() string {
+	if !stdinIsTerminal() {
+		text, _ := ui.reader.ReadString('\n')
+		return cleanInput(text)
+	}
+	text, err := readRawLine()
+	if err != nil {
+		text, _ := ui.reader.ReadString('\n')
+		return cleanInput(text)
+	}
+	return cleanInput(text)
+}
+
+func stdinIsTerminal() bool {
+	info, err := os.Stdin.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0
+}
+
+func readRawLine() (string, error) {
+	fd := int(os.Stdin.Fd())
+	oldState, err := getTermios(fd)
+	if err != nil {
+		return "", err
+	}
+	newState := *oldState
+	newState.Lflag &^= syscall.ICANON | syscall.ECHO
+	newState.Cc[syscall.VMIN] = 1
+	newState.Cc[syscall.VTIME] = 0
+	if err := setTermios(fd, &newState); err != nil {
+		return "", err
+	}
+	defer func() {
+		_ = setTermios(fd, oldState)
+	}()
+
+	var buf []byte
+	one := make([]byte, 1)
+	for {
+		n, err := os.Stdin.Read(one)
+		if err != nil {
+			return "", err
+		}
+		if n == 0 {
+			continue
+		}
+		b := one[0]
+		switch b {
+		case '\r', '\n':
+			fmt.Println()
+			return string(buf), nil
+		case '\b', '\x7f':
+			buf = eraseLastRune(buf)
+		case '\x15':
+			for len(buf) > 0 {
+				buf = eraseLastRune(buf)
+			}
+		case '\x03':
+			fmt.Println("^C")
+			os.Exit(130)
+		default:
+			if b >= 0x20 || b >= 0x80 {
+				buf = append(buf, b)
+				_, _ = os.Stdout.Write(one[:1])
+			}
+		}
+	}
+}
+
+func eraseLastRune(buf []byte) []byte {
+	if len(buf) == 0 {
+		return buf
+	}
+	_, size := utf8.DecodeLastRune(buf)
+	if size <= 0 {
+		size = 1
+	}
+	buf = buf[:len(buf)-size]
+	_, _ = os.Stdout.Write([]byte("\b \b"))
+	return buf
+}
+
+func getTermios(fd int) (*syscall.Termios, error) {
+	var term syscall.Termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&term)))
+	if errno != 0 {
+		return nil, errno
+	}
+	return &term, nil
+}
+
+func setTermios(fd int, term *syscall.Termios) error {
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(term)))
+	if errno != 0 {
+		return errno
+	}
+	return nil
 }
 
 func cleanInput(text string) string {
