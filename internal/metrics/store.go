@@ -16,20 +16,22 @@ type Metric struct {
 }
 
 type Store struct {
-	mu        sync.RWMutex
-	prefix    string
-	bySource  map[string][]Metric
-	status    map[string][]Metric
-	sanitize  *regexp.Regexp
-	updatedAt time.Time
+	mu            sync.RWMutex
+	prefix        string
+	bySource      map[string][]Metric
+	status        map[string][]Metric
+	sourceUpdated map[string]time.Time
+	sanitize      *regexp.Regexp
+	updatedAt     time.Time
 }
 
 func NewStore(prefix string) *Store {
 	return &Store{
-		prefix:   sanitizeName(prefix),
-		bySource: map[string][]Metric{},
-		status:   map[string][]Metric{},
-		sanitize: regexp.MustCompile(`[^a-zA-Z0-9_]`),
+		prefix:        sanitizeName(prefix),
+		bySource:      map[string][]Metric{},
+		status:        map[string][]Metric{},
+		sourceUpdated: map[string]time.Time{},
+		sanitize:      regexp.MustCompile(`[^a-zA-Z0-9_]`),
 	}
 }
 
@@ -37,7 +39,9 @@ func (s *Store) Replace(source string, metrics []Metric) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.bySource[source] = dedupe(metrics)
-	s.updatedAt = time.Now()
+	now := time.Now()
+	s.sourceUpdated[source] = now
+	s.updatedAt = now
 }
 
 func (s *Store) Status(source string, up bool, duration time.Duration, errors uint64) {
@@ -45,12 +49,20 @@ func (s *Store) Status(source string, up bool, duration time.Duration, errors ui
 	if up {
 		value = 1
 	}
-	now := float64(time.Now().Unix())
+	now := time.Now()
+	lastSuccess := 0.0
+	cacheAge := -1.0
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if t, ok := s.sourceUpdated[source]; ok {
+		lastSuccess = float64(t.Unix())
+		cacheAge = now.Sub(t).Seconds()
+	}
 	s.status[source] = []Metric{
 		{Name: "exporter_collector_up", Labels: map[string]string{"collector": source}, Value: value},
-		{Name: "exporter_collector_last_run_timestamp", Labels: map[string]string{"collector": source}, Value: now},
+		{Name: "exporter_collector_last_run_timestamp", Labels: map[string]string{"collector": source}, Value: float64(now.Unix())},
+		{Name: "exporter_collector_last_success_timestamp", Labels: map[string]string{"collector": source}, Value: lastSuccess},
+		{Name: "exporter_collector_cache_age_seconds", Labels: map[string]string{"collector": source}, Value: cacheAge},
 		{Name: "exporter_collector_duration_seconds", Labels: map[string]string{"collector": source}, Value: duration.Seconds()},
 		{Name: "exporter_collector_errors_total", Labels: map[string]string{"collector": source}, Value: float64(errors)},
 	}

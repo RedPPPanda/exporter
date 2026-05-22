@@ -241,6 +241,8 @@ timeout: 3s
 node_ext_exporter_collector_up{collector="system"} 1
 node_ext_exporter_collector_duration_seconds{collector="system"} 0.01
 node_ext_exporter_collector_last_run_timestamp{collector="system"} 1710000000
+node_ext_exporter_collector_last_success_timestamp{collector="system"} 1710000000
+node_ext_exporter_collector_cache_age_seconds{collector="system"} 2
 node_ext_exporter_collector_errors_total{collector="system"} 0
 ```
 
@@ -248,7 +250,9 @@ node_ext_exporter_collector_errors_total{collector="system"} 0
 
 - `up`：该 collector 最近一次采集是否成功，成功为 `1`，失败为 `0`。
 - `duration_seconds`：最近一次采集耗时。
-- `last_run_timestamp`：最近一次采集时间。
+- `last_run_timestamp`：最近一次采集尝试时间。
+- `last_success_timestamp`：最近一次成功写入缓存的时间，未成功过时为 `0`。
+- `cache_age_seconds`：当前缓存距离最近一次成功采集的秒数，未成功过时为 `-1`。
 - `errors_total`：该 collector 累计失败次数。
 
 ## system collector
