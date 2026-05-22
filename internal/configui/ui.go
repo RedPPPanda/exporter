@@ -878,6 +878,8 @@ func (ui *UI) editGPFSAPI() {
 		fmt.Println("5. management")
 		fmt.Println("6. quota")
 		fmt.Println("7. recovery_groups")
+		fmt.Println("8. physical_disks")
+		fmt.Println("9. identity_cache")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -895,6 +897,10 @@ func (ui *UI) editGPFSAPI() {
 			ui.editGPFSAPIQuota()
 		case "7":
 			ui.editGPFSAPIRecoveryGroups()
+		case "8":
+			ui.editGPFSAPIPhysicalDisks()
+		case "9":
+			ui.editGPFSAPIIdentityCache()
 		case "b":
 			return
 		}
@@ -940,9 +946,10 @@ func (ui *UI) editGPFSAPIQuota() {
 		fmt.Println("4. filesets")
 		fmt.Println("5. include_types")
 		fmt.Println("6. block_unit_bytes:", c.BlockUnitBytes)
-		fmt.Println("7. max_entries:", c.MaxEntries)
-		fmt.Println("8. emit_zero_limits:", c.EmitZeroLimits)
-		fmt.Println("9. emit_zero_usage:", c.EmitZeroUsage)
+		fmt.Println("7. max_pages:", c.MaxPages)
+		fmt.Println("8. max_entries:", c.MaxEntries)
+		fmt.Println("9. emit_zero_limits:", c.EmitZeroLimits)
+		fmt.Println("10. emit_zero_usage:", c.EmitZeroUsage)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -961,12 +968,15 @@ func (ui *UI) editGPFSAPIQuota() {
 			c.BlockUnitBytes = ui.promptFloat64("block_unit_bytes", c.BlockUnitBytes)
 			ui.dirty = true
 		case "7":
-			c.MaxEntries = int(ui.promptInt64("max_entries", int64(c.MaxEntries)))
+			c.MaxPages = int(ui.promptInt64("max_pages", int64(c.MaxPages)))
 			ui.dirty = true
 		case "8":
-			c.EmitZeroLimits = ui.promptBool("emit_zero_limits", c.EmitZeroLimits)
+			c.MaxEntries = int(ui.promptInt64("max_entries", int64(c.MaxEntries)))
 			ui.dirty = true
 		case "9":
+			c.EmitZeroLimits = ui.promptBool("emit_zero_limits", c.EmitZeroLimits)
+			ui.dirty = true
+		case "10":
 			c.EmitZeroUsage = ui.promptBool("emit_zero_usage", c.EmitZeroUsage)
 			ui.dirty = true
 		case "b":
@@ -993,6 +1003,72 @@ func (ui *UI) editGPFSAPIRecoveryGroups() {
 			ui.dirty = true
 		case "3":
 			c.MaxGroups = int(ui.promptInt64("max_groups", int64(c.MaxGroups)))
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editGPFSAPIPhysicalDisks() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.GPFSAPI.PhysicalDisks
+		fmt.Println("collectors.gpfs_api.physical_disks")
+		fmt.Println("1. enabled:", c.Enabled)
+		fmt.Println("2. refresh_interval:", c.RefreshInterval.Duration)
+		fmt.Println("3. max_groups:", c.MaxGroups)
+		fmt.Println("4. max_disks:", c.MaxDisks)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			c.Enabled = ui.promptBool("enabled", c.Enabled)
+			ui.dirty = true
+		case "2":
+			c.RefreshInterval.Duration = ui.promptDuration("refresh_interval", c.RefreshInterval.Duration)
+			ui.dirty = true
+		case "3":
+			c.MaxGroups = int(ui.promptInt64("max_groups", int64(c.MaxGroups)))
+			ui.dirty = true
+		case "4":
+			c.MaxDisks = int(ui.promptInt64("max_disks", int64(c.MaxDisks)))
+			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editGPFSAPIIdentityCache() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.GPFSAPI.IdentityCache
+		fmt.Println("collectors.gpfs_api.identity_cache")
+		fmt.Println("1. enabled:", c.Enabled)
+		fmt.Println("2. command:", c.Command)
+		fmt.Println("3. positive_ttl:", c.PositiveTTL.Duration)
+		fmt.Println("4. negative_ttl:", c.NegativeTTL.Duration)
+		fmt.Println("5. persist_path:", c.PersistPath)
+		fmt.Println("6. max_lookups_per_collect:", c.MaxLookupsPerCollect)
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			c.Enabled = ui.promptBool("enabled", c.Enabled)
+			ui.dirty = true
+		case "2":
+			c.Command = ui.promptDefault("command", c.Command)
+			ui.dirty = true
+		case "3":
+			c.PositiveTTL.Duration = ui.promptDuration("positive_ttl", c.PositiveTTL.Duration)
+			ui.dirty = true
+		case "4":
+			c.NegativeTTL.Duration = ui.promptDuration("negative_ttl", c.NegativeTTL.Duration)
+			ui.dirty = true
+		case "5":
+			c.PersistPath = ui.promptDefault("persist_path", c.PersistPath)
+			ui.dirty = true
+		case "6":
+			c.MaxLookupsPerCollect = int(ui.promptInt64("max_lookups_per_collect", int64(c.MaxLookupsPerCollect)))
 			ui.dirty = true
 		case "b":
 			return

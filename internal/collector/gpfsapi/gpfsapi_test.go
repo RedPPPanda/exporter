@@ -55,6 +55,26 @@ func TestCollectGPFSAPIMissingCredentials(t *testing.T) {
 	assertMetric(t, got, "gpfs_api_scrape_up", map[string]string{"cluster": "test"}, 0)
 }
 
+func TestAPIEndpointPagingPath(t *testing.T) {
+	got, err := apiEndpoint("https://127.0.0.1:443/scalemgmt/v2/perfmon/data", "/scalemgmt/v2/filesystems/gpfs/filesets/home/quotas?lastId=17926&fields=:all:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "https://127.0.0.1:443/scalemgmt/v2/filesystems/gpfs/filesets/home/quotas?lastId=17926&fields=:all:"
+	if got != want {
+		t.Fatalf("endpoint=%q want %q", got, want)
+	}
+}
+
+func TestParseGetentName(t *testing.T) {
+	if got := parseGetentName("alice:x:1000:1000::/home/alice:/bin/bash\n"); got != "alice" {
+		t.Fatalf("name=%q", got)
+	}
+	if got := parseGetentName("research:x:2000:\n"); got != "research" {
+		t.Fatalf("group=%q", got)
+	}
+}
+
 func ptr(v float64) *float64 {
 	return &v
 }

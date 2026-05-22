@@ -443,6 +443,7 @@ collectors:
                 - GRP
                 - FILESET
             block_unit_bytes: 1024
+            max_pages: 200
             max_entries: 100000
             emit_zero_limits: true
             emit_zero_usage: true
@@ -450,6 +451,18 @@ collectors:
             enabled: true
             refresh_interval: 5m0s
             max_groups: 100
+        physical_disks:
+            enabled: false
+            refresh_interval: 10m0s
+            max_groups: 100
+            max_disks: 2000
+        identity_cache:
+            enabled: false
+            command: getent
+            positive_ttl: 168h0m0s
+            negative_ttl: 1h0m0s
+            persist_path: /var/lib/cluster-metrics-exporter/gpfs_identity_cache.json
+            max_lookups_per_collect: 500
     users:
         enabled: false
         interval: 5m0s

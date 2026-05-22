@@ -281,12 +281,14 @@ type SlurmAcctConfig struct {
 
 type GPFSAPIConfig struct {
 	CollectorConfig `yaml:",inline"`
-	Instances       []GPFSAPIInstanceConfig `yaml:"instances"`
-	MetricNames     GPFSAPIMetricNames      `yaml:"metric_names"`
-	LatencyScale    float64                 `yaml:"latency_scale"`
-	Management      GPFSAPIManagementConfig `yaml:"management"`
-	Quota           GPFSAPIQuotaConfig      `yaml:"quota"`
-	RecoveryGroups  GPFSAPIRecoveryConfig   `yaml:"recovery_groups"`
+	Instances       []GPFSAPIInstanceConfig    `yaml:"instances"`
+	MetricNames     GPFSAPIMetricNames         `yaml:"metric_names"`
+	LatencyScale    float64                    `yaml:"latency_scale"`
+	Management      GPFSAPIManagementConfig    `yaml:"management"`
+	Quota           GPFSAPIQuotaConfig         `yaml:"quota"`
+	RecoveryGroups  GPFSAPIRecoveryConfig      `yaml:"recovery_groups"`
+	PhysicalDisks   GPFSAPIPhysicalDiskConfig  `yaml:"physical_disks"`
+	IdentityCache   GPFSAPIIdentityCacheConfig `yaml:"identity_cache"`
 }
 
 type GPFSAPIInstanceConfig struct {
@@ -327,6 +329,7 @@ type GPFSAPIQuotaConfig struct {
 	Filesets        []string `yaml:"filesets"`
 	IncludeTypes    []string `yaml:"include_types"`
 	BlockUnitBytes  float64  `yaml:"block_unit_bytes"`
+	MaxPages        int      `yaml:"max_pages"`
 	MaxEntries      int      `yaml:"max_entries"`
 	EmitZeroLimits  bool     `yaml:"emit_zero_limits"`
 	EmitZeroUsage   bool     `yaml:"emit_zero_usage"`
@@ -336,6 +339,22 @@ type GPFSAPIRecoveryConfig struct {
 	Enabled         bool     `yaml:"enabled"`
 	RefreshInterval Duration `yaml:"refresh_interval"`
 	MaxGroups       int      `yaml:"max_groups"`
+}
+
+type GPFSAPIPhysicalDiskConfig struct {
+	Enabled         bool     `yaml:"enabled"`
+	RefreshInterval Duration `yaml:"refresh_interval"`
+	MaxGroups       int      `yaml:"max_groups"`
+	MaxDisks        int      `yaml:"max_disks"`
+}
+
+type GPFSAPIIdentityCacheConfig struct {
+	Enabled              bool     `yaml:"enabled"`
+	Command              string   `yaml:"command"`
+	PositiveTTL          Duration `yaml:"positive_ttl"`
+	NegativeTTL          Duration `yaml:"negative_ttl"`
+	PersistPath          string   `yaml:"persist_path"`
+	MaxLookupsPerCollect int      `yaml:"max_lookups_per_collect"`
 }
 
 type UsersConfig struct {
@@ -471,6 +490,7 @@ func Default() Config {
 					Filesets:        []string{"home"},
 					IncludeTypes:    []string{"USR", "GRP", "FILESET"},
 					BlockUnitBytes:  1024,
+					MaxPages:        200,
 					MaxEntries:      100000,
 					EmitZeroLimits:  true,
 					EmitZeroUsage:   true,
@@ -479,6 +499,20 @@ func Default() Config {
 					Enabled:         true,
 					RefreshInterval: Duration{5 * time.Minute},
 					MaxGroups:       100,
+				},
+				PhysicalDisks: GPFSAPIPhysicalDiskConfig{
+					Enabled:         false,
+					RefreshInterval: Duration{10 * time.Minute},
+					MaxGroups:       100,
+					MaxDisks:        2000,
+				},
+				IdentityCache: GPFSAPIIdentityCacheConfig{
+					Enabled:              false,
+					Command:              "getent",
+					PositiveTTL:          Duration{168 * time.Hour},
+					NegativeTTL:          Duration{time.Hour},
+					PersistPath:          "/var/lib/cluster-metrics-exporter/gpfs_identity_cache.json",
+					MaxLookupsPerCollect: 500,
 				},
 			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectZombieProcesses: false},

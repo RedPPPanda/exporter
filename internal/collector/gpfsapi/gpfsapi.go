@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -26,10 +27,14 @@ type Collector struct {
 	management   config.GPFSAPIManagementConfig
 	quota        config.GPFSAPIQuotaConfig
 	recovery     config.GPFSAPIRecoveryConfig
+	physical     config.GPFSAPIPhysicalDiskConfig
+	identity     config.GPFSAPIIdentityCacheConfig
 	client       *http.Client
 	insecure     *http.Client
 	mu           sync.Mutex
 	cache        map[string]cachedMetrics
+	idCache      map[string]identityEntry
+	idLookups    int
 }
 
 type instance struct {
@@ -71,6 +76,12 @@ type cachedMetrics struct {
 	metrics     []metrics.Metric
 }
 
+type identityEntry struct {
+	Name      string `json:"name"`
+	ExpiresAt int64  `json:"expires_at"`
+	Found     bool   `json:"found"`
+}
+
 func New(cfg config.GPFSAPIConfig) *Collector {
 	if cfg.LatencyScale == 0 {
 		cfg.LatencyScale = 1
@@ -84,6 +95,9 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 	if cfg.Quota.MaxEntries <= 0 {
 		cfg.Quota.MaxEntries = 100000
 	}
+	if cfg.Quota.MaxPages <= 0 {
+		cfg.Quota.MaxPages = 200
+	}
 	if cfg.Quota.BlockUnitBytes <= 0 {
 		cfg.Quota.BlockUnitBytes = 1024
 	}
@@ -95,6 +109,27 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 	}
 	if cfg.RecoveryGroups.MaxGroups <= 0 {
 		cfg.RecoveryGroups.MaxGroups = 100
+	}
+	if cfg.PhysicalDisks.RefreshInterval.Duration == 0 {
+		cfg.PhysicalDisks.RefreshInterval.Duration = 10 * time.Minute
+	}
+	if cfg.PhysicalDisks.MaxGroups <= 0 {
+		cfg.PhysicalDisks.MaxGroups = 100
+	}
+	if cfg.PhysicalDisks.MaxDisks <= 0 {
+		cfg.PhysicalDisks.MaxDisks = 2000
+	}
+	if cfg.IdentityCache.Command == "" {
+		cfg.IdentityCache.Command = "getent"
+	}
+	if cfg.IdentityCache.PositiveTTL.Duration == 0 {
+		cfg.IdentityCache.PositiveTTL.Duration = 168 * time.Hour
+	}
+	if cfg.IdentityCache.NegativeTTL.Duration == 0 {
+		cfg.IdentityCache.NegativeTTL.Duration = time.Hour
+	}
+	if cfg.IdentityCache.MaxLookupsPerCollect <= 0 {
+		cfg.IdentityCache.MaxLookupsPerCollect = 500
 	}
 	cfg.MetricNames = defaultMetricNames(cfg.MetricNames)
 	instances := make([]instance, 0, len(cfg.Instances))
@@ -132,19 +167,24 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 			queryGroups:        raw.QueryGroups,
 		})
 	}
-	return &Collector{
+	c := &Collector{
 		instances:    instances,
 		metricNames:  cfg.MetricNames,
 		latencyScale: cfg.LatencyScale,
 		management:   cfg.Management,
 		quota:        cfg.Quota,
 		recovery:     cfg.RecoveryGroups,
+		physical:     cfg.PhysicalDisks,
+		identity:     cfg.IdentityCache,
 		client:       &http.Client{},
 		insecure: &http.Client{Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec
 		}},
-		cache: map[string]cachedMetrics{},
+		cache:   map[string]cachedMetrics{},
+		idCache: map[string]identityEntry{},
 	}
+	c.loadIdentityCache()
+	return c
 }
 
 func (c *Collector) Name() string { return "gpfs_api" }
@@ -204,6 +244,12 @@ func (c *Collector) collectInstance(ctx context.Context, inst instance) ([]metri
 	if c.recovery.Enabled {
 		out = append(out, c.cachedCollect(ctx, "recovery:"+inst.name, c.recovery.RefreshInterval.Duration, func() []metrics.Metric {
 			ms, _ := c.collectRecovery(ctx, inst, username, password)
+			return ms
+		})...)
+	}
+	if c.physical.Enabled {
+		out = append(out, c.cachedCollect(ctx, "physical:"+inst.name, c.physical.RefreshInterval.Duration, func() []metrics.Metric {
+			ms, _ := c.collectPhysicalDisks(ctx, inst, username, password)
 			return ms
 		})...)
 	}
@@ -268,11 +314,11 @@ func (c *Collector) fetch(ctx context.Context, inst instance, username, password
 }
 
 func (c *Collector) fetchAPI(ctx context.Context, inst instance, username, password, path string, target any) error {
-	root, err := apiRoot(inst.baseURL)
+	endpointString, err := apiEndpoint(inst.baseURL, path)
 	if err != nil {
 		return err
 	}
-	endpoint, err := url.Parse(root + path)
+	endpoint, err := url.Parse(endpointString)
 	if err != nil {
 		return err
 	}
@@ -427,8 +473,12 @@ func (c *Collector) collectManagement(ctx context.Context, inst instance, userna
 }
 
 type quotasResponse struct {
-	Quotas []quotaEntry   `json:"quotas"`
-	Paging map[string]any `json:"paging"`
+	Quotas []quotaEntry `json:"quotas"`
+	Paging pagingInfo   `json:"paging"`
+}
+
+type pagingInfo struct {
+	Next string `json:"next"`
 }
 
 type quotaEntry struct {
@@ -450,6 +500,7 @@ type quotaEntry struct {
 }
 
 func (c *Collector) collectQuota(ctx context.Context, inst instance, username, password string) ([]metrics.Metric, error) {
+	c.resetIdentityLookupCount()
 	filesystems, err := c.filesystemNames(ctx, inst, username, password, c.quota.Filesystems)
 	if err != nil {
 		return []metrics.Metric{{Name: "gpfs_api_quota_scrape_up", Labels: map[string]string{"cluster": inst.name}, Value: 0}}, err
@@ -468,14 +519,18 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 				path = "/filesystems/" + url.PathEscape(fs) + "/filesets/" + url.PathEscape(fileset) + "/quotas"
 			}
 			labels := map[string]string{"cluster": inst.name, "filesystem": fs, "fileset": fileset}
-			var parsed quotasResponse
-			if err := c.fetchAPI(ctx, inst, username, password, path, &parsed); err != nil {
+			entries, pages, pagesLimited, err := c.collectQuotaPages(ctx, inst, username, password, path)
+			if err != nil {
 				out = append(out, metrics.Metric{Name: "gpfs_api_quota_scrape_up", Labels: labels, Value: 0})
 				continue
 			}
-			out = append(out, metrics.Metric{Name: "gpfs_api_quota_scrape_up", Labels: labels, Value: 1})
+			out = append(out,
+				metrics.Metric{Name: "gpfs_api_quota_scrape_up", Labels: labels, Value: 1},
+				metrics.Metric{Name: "gpfs_api_quota_pages", Labels: labels, Value: float64(pages)},
+				metrics.Metric{Name: "gpfs_api_quota_pages_limited", Labels: labels, Value: boolFloat(pagesLimited)},
+			)
 			countByType := map[string]int{}
-			for _, q := range parsed.Quotas {
+			for _, q := range entries {
 				typ := strings.ToUpper(q.QuotaType)
 				if len(includeTypes) > 0 && !includeTypes[typ] {
 					continue
@@ -490,7 +545,7 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 				totalEntries++
 				qLabels := map[string]string{
 					"cluster": inst.name, "filesystem": q.FilesystemName, "fileset": q.FilesetName,
-					"quota_type": typ, "object": q.ObjectName,
+					"quota_type": typ, "object": q.ObjectName, "object_name": c.resolveIdentity(ctx, typ, q.ObjectName),
 				}
 				if qLabels["filesystem"] == "" {
 					qLabels["filesystem"] = fs
@@ -526,6 +581,40 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 	}
 	out = append(out, metrics.Metric{Name: "gpfs_api_quota_entries_total", Labels: map[string]string{"cluster": inst.name}, Value: float64(totalEntries)})
 	return out, nil
+}
+
+func (c *Collector) collectQuotaPages(ctx context.Context, inst instance, username, password, firstPath string) ([]quotaEntry, int, bool, error) {
+	var out []quotaEntry
+	path := firstPath
+	pages := 0
+	limited := false
+	for strings.TrimSpace(path) != "" {
+		if pages >= c.quota.MaxPages {
+			limited = true
+			break
+		}
+		var parsed quotasResponse
+		if err := c.fetchAPI(ctx, inst, username, password, path, &parsed); err != nil {
+			return out, pages, limited, err
+		}
+		pages++
+		remaining := c.quota.MaxEntries - len(out)
+		if remaining <= 0 {
+			limited = true
+			break
+		}
+		if len(parsed.Quotas) > remaining {
+			out = append(out, parsed.Quotas[:remaining]...)
+			limited = true
+			break
+		}
+		out = append(out, parsed.Quotas...)
+		if parsed.Paging.Next == "" {
+			break
+		}
+		path = parsed.Paging.Next
+	}
+	return out, pages, limited, nil
 }
 
 type recoveryGroupsResponse struct {
@@ -580,6 +669,149 @@ func (c *Collector) collectRecovery(ctx context.Context, inst instance, username
 		)
 	}
 	return out, nil
+}
+
+type pdisksResponse struct {
+	PDisks []pdiskEntry `json:"pdisks"`
+}
+
+type pdiskEntry struct {
+	Name             string  `json:"name"`
+	RecoveryGroup    string  `json:"recoveryGroup"`
+	DeclusteredArray string  `json:"declusteredArray"`
+	Capacity         float64 `json:"capacity"`
+	FreeSpace        float64 `json:"freeSpace"`
+	HealthState      string  `json:"healthState"`
+	State            string  `json:"state"`
+	StateInfo        string  `json:"stateInfo"`
+	PathCount        float64 `json:"pathCount"`
+	Details          struct {
+		FRU                 string  `json:"fru"`
+		HardwareType        string  `json:"hardwareType"`
+		Location            string  `json:"location"`
+		Product             string  `json:"product"`
+		ReplacementPriority float64 `json:"replacementPriority"`
+		Revision            string  `json:"revision"`
+		RGIndex             float64 `json:"rgIndex"`
+		Serial              string  `json:"serial"`
+		Server              string  `json:"server"`
+		Vendor              string  `json:"vendor"`
+		WWN                 string  `json:"wwn"`
+	} `json:"details"`
+	Metrics struct {
+		BytesRead           float64 `json:"bytesRead"`
+		BytesWritten        float64 `json:"bytesWritten"`
+		ChecksumErrors      float64 `json:"checksumErrors"`
+		DataBadness         float64 `json:"dataBadness"`
+		IOErrors            float64 `json:"ioErrors"`
+		IOTimeOuts          float64 `json:"ioTimeOuts"`
+		MediaErrors         float64 `json:"mediaErrors"`
+		PathErrors          float64 `json:"pathErrors"`
+		Reads               float64 `json:"reads"`
+		RelativePerformance float64 `json:"relativePerformance"`
+		SSDEndurance        float64 `json:"ssdEndurance"`
+		Writes              float64 `json:"writes"`
+	} `json:"metrics"`
+	Paths struct {
+		ExpectedPathsActive   float64 `json:"expectedPathsActive"`
+		ExpectedPathsTotal    float64 `json:"expectedPathsTotal"`
+		NoOfPathsActive       float64 `json:"noOfPathsActive"`
+		NoOfPathsActiveWrong  float64 `json:"noOfPathsActiveWrong"`
+		NoOfPathsTotal        float64 `json:"noOfPathsTotal"`
+		NoOfPathsTotalWrong   float64 `json:"noOfPathsTotalWrong"`
+		NoOfPathsDefinedWrong float64 `json:"noOfPathsDefinedWrong"`
+	} `json:"paths"`
+}
+
+func (c *Collector) collectPhysicalDisks(ctx context.Context, inst instance, username, password string) ([]metrics.Metric, error) {
+	var list recoveryGroupsResponse
+	if err := c.fetchAPI(ctx, inst, username, password, "/gnr/recoverygroups", &list); err != nil {
+		return []metrics.Metric{{Name: "gpfs_api_pdisks_scrape_up", Labels: map[string]string{"cluster": inst.name}, Value: 0}}, err
+	}
+	out := []metrics.Metric{
+		{Name: "gpfs_api_pdisks_scrape_up", Labels: map[string]string{"cluster": inst.name}, Value: 1},
+	}
+	total := 0
+	for i, rg := range list.RecoveryGroups {
+		if i >= c.physical.MaxGroups {
+			out = append(out, metrics.Metric{Name: "gpfs_api_pdisks_groups_limited", Labels: map[string]string{"cluster": inst.name}, Value: 1})
+			break
+		}
+		rgName := rg.Name
+		var pdisks pdisksResponse
+		if err := c.fetchAPI(ctx, inst, username, password, "/gnr/recoverygroups/"+url.PathEscape(rgName)+"/pdisks", &pdisks); err != nil {
+			out = append(out, metrics.Metric{Name: "gpfs_api_pdisks_recovery_group_scrape_up", Labels: map[string]string{"cluster": inst.name, "recovery_group": rgName}, Value: 0})
+			continue
+		}
+		out = append(out,
+			metrics.Metric{Name: "gpfs_api_pdisks_recovery_group_scrape_up", Labels: map[string]string{"cluster": inst.name, "recovery_group": rgName}, Value: 1},
+			metrics.Metric{Name: "gpfs_api_pdisks_recovery_group_disks", Labels: map[string]string{"cluster": inst.name, "recovery_group": rgName}, Value: float64(len(pdisks.PDisks))},
+		)
+		for _, item := range pdisks.PDisks {
+			if total >= c.physical.MaxDisks {
+				out = append(out, metrics.Metric{Name: "gpfs_api_pdisks_limited", Labels: map[string]string{"cluster": inst.name}, Value: 1})
+				return out, nil
+			}
+			name := item.Name
+			if name == "" {
+				continue
+			}
+			var detail pdisksResponse
+			labels := map[string]string{"cluster": inst.name, "recovery_group": rgName, "pdisk": name}
+			if err := c.fetchAPI(ctx, inst, username, password, "/gnr/recoverygroups/"+url.PathEscape(rgName)+"/pdisks/"+url.PathEscape(name), &detail); err != nil || len(detail.PDisks) == 0 {
+				out = append(out, metrics.Metric{Name: "gpfs_api_pdisk_scrape_up", Labels: labels, Value: 0})
+				continue
+			}
+			total++
+			pd := detail.PDisks[0]
+			if pd.RecoveryGroup != "" {
+				labels["recovery_group"] = pd.RecoveryGroup
+			}
+			out = append(out, c.metricsForPDisk(labels, pd)...)
+		}
+	}
+	out = append(out, metrics.Metric{Name: "gpfs_api_pdisks", Labels: map[string]string{"cluster": inst.name}, Value: float64(total)})
+	return out, nil
+}
+
+func (c *Collector) metricsForPDisk(labels map[string]string, pd pdiskEntry) []metrics.Metric {
+	infoLabels := mergeLabels(labels, map[string]string{
+		"server": pd.Details.Server, "location": pd.Details.Location, "serial": pd.Details.Serial,
+		"product": pd.Details.Product, "hardware_type": pd.Details.HardwareType, "wwn": pd.Details.WWN,
+		"vendor": pd.Details.Vendor, "fru": pd.Details.FRU, "revision": pd.Details.Revision,
+		"declustered_array": pd.DeclusteredArray,
+	})
+	stateLabels := mergeLabels(labels, map[string]string{
+		"state": pd.State, "health_state": pd.HealthState, "state_info": pd.StateInfo,
+	})
+	healthy := strings.EqualFold(pd.HealthState, "HEALTHY") && strings.EqualFold(pd.State, "NORMAL") && (pd.StateInfo == "" || strings.EqualFold(pd.StateInfo, "ok"))
+	return []metrics.Metric{
+		{Name: "gpfs_api_pdisk_scrape_up", Labels: labels, Value: 1},
+		{Name: "gpfs_api_pdisk_info", Labels: infoLabels, Value: 1},
+		{Name: "gpfs_api_pdisk_state", Labels: stateLabels, Value: 1},
+		{Name: "gpfs_api_pdisk_ok", Labels: labels, Value: boolFloat(healthy)},
+		{Name: "gpfs_api_pdisk_capacity_bytes", Labels: labels, Value: pd.Capacity},
+		{Name: "gpfs_api_pdisk_free_bytes", Labels: labels, Value: pd.FreeSpace},
+		{Name: "gpfs_api_pdisk_usage_ratio", Labels: labels, Value: safeDiv(pd.Capacity-pd.FreeSpace, pd.Capacity)},
+		{Name: "gpfs_api_pdisk_reads_total", Labels: labels, Value: pd.Metrics.Reads},
+		{Name: "gpfs_api_pdisk_writes_total", Labels: labels, Value: pd.Metrics.Writes},
+		{Name: "gpfs_api_pdisk_read_bytes_total", Labels: labels, Value: pd.Metrics.BytesRead},
+		{Name: "gpfs_api_pdisk_written_bytes_total", Labels: labels, Value: pd.Metrics.BytesWritten},
+		{Name: "gpfs_api_pdisk_io_errors_total", Labels: labels, Value: pd.Metrics.IOErrors},
+		{Name: "gpfs_api_pdisk_media_errors_total", Labels: labels, Value: pd.Metrics.MediaErrors},
+		{Name: "gpfs_api_pdisk_checksum_errors_total", Labels: labels, Value: pd.Metrics.ChecksumErrors},
+		{Name: "gpfs_api_pdisk_path_errors_total", Labels: labels, Value: pd.Metrics.PathErrors},
+		{Name: "gpfs_api_pdisk_io_timeouts_total", Labels: labels, Value: pd.Metrics.IOTimeOuts},
+		{Name: "gpfs_api_pdisk_data_badness", Labels: labels, Value: pd.Metrics.DataBadness},
+		{Name: "gpfs_api_pdisk_ssd_endurance_percent", Labels: labels, Value: pd.Metrics.SSDEndurance},
+		{Name: "gpfs_api_pdisk_relative_performance_ratio", Labels: labels, Value: pd.Metrics.RelativePerformance},
+		{Name: "gpfs_api_pdisk_paths_active", Labels: labels, Value: pd.Paths.NoOfPathsActive},
+		{Name: "gpfs_api_pdisk_paths_total", Labels: labels, Value: pd.Paths.NoOfPathsTotal},
+		{Name: "gpfs_api_pdisk_paths_active_wrong", Labels: labels, Value: pd.Paths.NoOfPathsActiveWrong},
+		{Name: "gpfs_api_pdisk_paths_total_wrong", Labels: labels, Value: pd.Paths.NoOfPathsTotalWrong},
+		{Name: "gpfs_api_pdisk_paths_expected_active", Labels: labels, Value: pd.Paths.ExpectedPathsActive},
+		{Name: "gpfs_api_pdisk_paths_expected_total", Labels: labels, Value: pd.Paths.ExpectedPathsTotal},
+	}
 }
 
 func (c *Collector) metricsForPerformanceData(inst instance, pd performanceData) []metrics.Metric {
@@ -696,6 +928,118 @@ func valueOrEnv(value, envName string) string {
 	return os.Getenv(envName)
 }
 
+func (c *Collector) loadIdentityCache() {
+	if !c.identity.Enabled || c.identity.PersistPath == "" {
+		return
+	}
+	body, err := os.ReadFile(c.identity.PersistPath)
+	if err != nil {
+		return
+	}
+	var parsed map[string]identityEntry
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return
+	}
+	now := time.Now().Unix()
+	for key, entry := range parsed {
+		if entry.ExpiresAt > now {
+			c.idCache[key] = entry
+		}
+	}
+}
+
+func (c *Collector) saveIdentityCache() {
+	if !c.identity.Enabled || c.identity.PersistPath == "" {
+		return
+	}
+	c.mu.Lock()
+	snapshot := make(map[string]identityEntry, len(c.idCache))
+	for key, entry := range c.idCache {
+		snapshot[key] = entry
+	}
+	c.mu.Unlock()
+	dir := filepath.Dir(c.identity.PersistPath)
+	if dir != "." && dir != "" {
+		_ = os.MkdirAll(dir, 0755)
+	}
+	body, err := json.MarshalIndent(snapshot, "", "  ")
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(c.identity.PersistPath, body, 0600)
+}
+
+func (c *Collector) resetIdentityLookupCount() {
+	c.mu.Lock()
+	c.idLookups = 0
+	c.mu.Unlock()
+}
+
+func (c *Collector) resolveIdentity(ctx context.Context, quotaType, id string) string {
+	if !c.identity.Enabled || id == "" {
+		return id
+	}
+	typ := strings.ToUpper(strings.TrimSpace(quotaType))
+	if typ != "USR" && typ != "GRP" {
+		return id
+	}
+	key := typ + ":" + id
+	now := time.Now()
+	c.mu.Lock()
+	if entry, ok := c.idCache[key]; ok && now.Unix() < entry.ExpiresAt {
+		c.mu.Unlock()
+		if entry.Found && entry.Name != "" {
+			return entry.Name
+		}
+		return id
+	}
+	if c.idLookups >= c.identity.MaxLookupsPerCollect {
+		c.mu.Unlock()
+		return id
+	}
+	c.idLookups++
+	c.mu.Unlock()
+
+	db := "passwd"
+	if typ == "GRP" {
+		db = "group"
+	}
+	raw, err := collector.RunCommand(ctx, c.identity.Command, db, id)
+	name := parseGetentName(raw)
+	found := err == nil && name != ""
+	ttl := c.identity.NegativeTTL.Duration
+	if found {
+		ttl = c.identity.PositiveTTL.Duration
+	}
+	entry := identityEntry{Name: name, ExpiresAt: now.Add(ttl).Unix(), Found: found}
+	c.mu.Lock()
+	c.idCache[key] = entry
+	c.mu.Unlock()
+	c.saveIdentityCache()
+	if found {
+		return name
+	}
+	return id
+}
+
+func parseGetentName(raw string) string {
+	line := strings.TrimSpace(raw)
+	if line == "" {
+		return ""
+	}
+	if idx := strings.IndexByte(line, '\n'); idx >= 0 {
+		line = line[:idx]
+	}
+	if idx := strings.IndexByte(line, ':'); idx >= 0 {
+		return strings.TrimSpace(line[:idx])
+	}
+	fields := strings.Fields(line)
+	if len(fields) == 0 {
+		return ""
+	}
+	return fields[0]
+}
+
 func (c *Collector) filesystemNames(ctx context.Context, inst instance, username, password string, configured []string) ([]string, error) {
 	if len(configured) > 0 {
 		return configured, nil
@@ -728,6 +1072,26 @@ func apiRoot(raw string) (string, error) {
 	u.RawQuery = ""
 	u.Fragment = ""
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func apiEndpoint(baseURL, path string) (string, error) {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		return path, nil
+	}
+	root, err := apiRoot(baseURL)
+	if err != nil {
+		return "", err
+	}
+	if strings.HasPrefix(path, "/scalemgmt/v2/") {
+		path = strings.TrimPrefix(path, "/scalemgmt/v2")
+	}
+	if path == "" {
+		return root, nil
+	}
+	if !strings.HasPrefix(path, "/") {
+		path = "/" + path
+	}
+	return root + path, nil
 }
 
 func mergeLabels(base, extra map[string]string) map[string]string {

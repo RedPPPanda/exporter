@@ -1481,6 +1481,7 @@ gpfs_api:
       - GRP
       - FILESET
     block_unit_bytes: 1024
+    max_pages: 200
     max_entries: 100000
     emit_zero_limits: true
     emit_zero_usage: true
@@ -1488,6 +1489,18 @@ gpfs_api:
     enabled: true
     refresh_interval: 5m
     max_groups: 100
+  physical_disks:
+    enabled: false
+    refresh_interval: 10m
+    max_groups: 100
+    max_disks: 2000
+  identity_cache:
+    enabled: false
+    command: getent
+    positive_ttl: 168h
+    negative_ttl: 1h
+    persist_path: /var/lib/cluster-metrics-exporter/gpfs_identity_cache.json
+    max_lookups_per_collect: 500
 ```
 
 参数：
@@ -1509,8 +1522,11 @@ gpfs_api:
 - `quota`：低频采集 quota。默认关闭，建议确认指标基数后开启。`filesets` 指定 `home` 这类 fileset；为空时采文件系统级 quota。
 - `quota.refresh_interval`：quota 缓存刷新周期，推荐 `24h`。
 - `quota.block_unit_bytes`：quota 返回的 block 字段单位换算到 bytes 的倍率。当前 GPFS API 中 `1073741824` 代表 1024G，所以默认按 KiB 处理，设为 `1024`。
+- `quota.max_pages`：分页最大读取页数。API 返回 `paging.next` 时会继续抓下一页，避免用户数超过 1000 时漏数据。
 - `quota.max_entries`：单次最多输出 quota 对象数量，防止用户/组过多导致指标过载。
 - `recovery_groups`：低频采集 `/gnr/recoverygroups` 和各 RG 详情，输出 RG 容量、已用、空闲、pdisk/vdisk/node 数。
+- `physical_disks`：低频采集 `/gnr/recoverygroups/{rg}/pdisks/{pdisk}`，输出底层 pdisk 健康、容量、IO、错误计数和路径状态。默认关闭，建议先用 `--diagnose-collector gpfs_api` 确认接口压力。
+- `identity_cache`：quota 的 `USR`/`GRP` 对象名通常是 UID/GID。开启后用 `getent passwd <uid>` 或 `getent group <gid>` 解析名称，并按 TTL 缓存到本地 JSON；新 UID/GID 未命中时才查询。
 
 默认查询等价于：
 
@@ -1574,13 +1590,32 @@ cluster_ext_gpfs_api_recovery_group_usage_ratio{cluster,recovery_group}
 cluster_ext_gpfs_api_recovery_group_pdisks{cluster,recovery_group}
 cluster_ext_gpfs_api_recovery_group_vdisks{cluster,recovery_group}
 cluster_ext_gpfs_api_recovery_group_nodes{cluster,recovery_group}
+cluster_ext_gpfs_api_pdisk_ok{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_state{cluster,recovery_group,pdisk,state,health_state,state_info}
+cluster_ext_gpfs_api_pdisk_info{cluster,recovery_group,pdisk,server,location,serial,product,hardware_type,wwn,vendor,fru,revision,declustered_array}
+cluster_ext_gpfs_api_pdisk_capacity_bytes{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_free_bytes{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_usage_ratio{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_read_bytes_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_written_bytes_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_reads_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_writes_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_io_errors_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_media_errors_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_checksum_errors_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_path_errors_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_io_timeouts_total{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_paths_active{cluster,recovery_group,pdisk}
+cluster_ext_gpfs_api_pdisk_paths_total{cluster,recovery_group,pdisk}
 cluster_ext_gpfs_api_quota_entries{cluster,filesystem,fileset,quota_type}
-cluster_ext_gpfs_api_quota_block_usage_bytes{cluster,filesystem,fileset,quota_type,object}
-cluster_ext_gpfs_api_quota_block_quota_bytes{cluster,filesystem,fileset,quota_type,object}
-cluster_ext_gpfs_api_quota_block_limit_bytes{cluster,filesystem,fileset,quota_type,object}
-cluster_ext_gpfs_api_quota_files_usage{cluster,filesystem,fileset,quota_type,object}
-cluster_ext_gpfs_api_quota_files_quota{cluster,filesystem,fileset,quota_type,object}
-cluster_ext_gpfs_api_quota_files_limit{cluster,filesystem,fileset,quota_type,object}
+cluster_ext_gpfs_api_quota_pages{cluster,filesystem,fileset}
+cluster_ext_gpfs_api_quota_pages_limited{cluster,filesystem,fileset}
+cluster_ext_gpfs_api_quota_block_usage_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_block_quota_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_block_limit_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_usage{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_quota{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_limit{cluster,filesystem,fileset,quota_type,object,object_name}
 ```
 
 验证：
