@@ -1695,7 +1695,7 @@ gpfs_api:
 - `query_groups`：自定义 API 查询分组。为空时会把 6 个原始指标合并成一次 API 请求；如果某些 GPFS 环境不支持合并查询，可以手动拆成多组。
 - `metric_names`：原始 perfmon 指标名映射。不同 GPFS 版本或现场模板有差异时改这里。
 - `latency_scale`：队列等待时间转换到 seconds 的倍率。默认 `1`，如果 API 返回毫秒可设为 `0.001`。
-- `management`：低频采集 `/filesystems`、`/filesystems/{fs}` 和 fileset 列表。`filesystems` 为空时自动发现。
+- `management`：低频采集 `/filesystems`、`/filesystems/{fs}`、`/filesystems/{fs}/pools/{pool}` 和 fileset 列表。`filesystems` 为空时自动发现。
 - `quota`：低频采集 quota。默认关闭，建议确认指标基数后开启。`filesets` 指定 `home` 这类 fileset；为空时采文件系统级 quota。
 - `quota.refresh_interval`：quota 缓存刷新周期，推荐 `24h`。
 - `quota.block_unit_bytes`：quota 返回的 block 字段单位换算到 bytes 的倍率。当前 GPFS API 中 `1073741824` 代表 1024G，所以默认按 KiB 处理，设为 `1024`。
@@ -1758,6 +1758,17 @@ cluster_ext_gpfs_api_filesystem_pools{cluster,filesystem}
 cluster_ext_gpfs_api_filesystem_mounted_nodes{cluster,filesystem,mode}
 cluster_ext_gpfs_api_filesystem_quota_accounting_enabled{cluster,filesystem,type}
 cluster_ext_gpfs_api_filesystem_quota_enforced{cluster,filesystem,type}
+cluster_ext_gpfs_api_storage_pools_scrape_up{cluster,filesystem}
+cluster_ext_gpfs_api_storage_pools{cluster,filesystem}
+cluster_ext_gpfs_api_storage_pool_info{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_data_total_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_data_free_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_data_used_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_data_usage_ratio{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_metadata_total_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_metadata_free_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_metadata_used_bytes{cluster,filesystem,pool}
+cluster_ext_gpfs_api_storage_pool_metadata_usage_ratio{cluster,filesystem,pool}
 cluster_ext_gpfs_api_filesets{cluster,filesystem}
 cluster_ext_gpfs_api_fileset_info{cluster,filesystem,fileset}
 cluster_ext_gpfs_api_recovery_group_capacity_bytes{cluster,recovery_group}

@@ -66,6 +66,21 @@ func TestAPIEndpointPagingPath(t *testing.T) {
 	}
 }
 
+func TestStoragePoolMetrics(t *testing.T) {
+	got := storagePoolMetrics("test", "gpfs", storagePoolEntry{
+		StoragePoolName: "system",
+		TotalDataKB:     1024,
+		FreeDataKB:      256,
+		TotalMetaKB:     2048,
+		FreeMetaKB:      1024,
+	})
+	labels := map[string]string{"cluster": "test", "filesystem": "gpfs", "pool": "system"}
+	assertMetric(t, got, "gpfs_api_storage_pool_data_total_bytes", labels, 1048576)
+	assertMetric(t, got, "gpfs_api_storage_pool_data_used_bytes", labels, 786432)
+	assertMetric(t, got, "gpfs_api_storage_pool_data_usage_ratio", labels, 0.75)
+	assertMetric(t, got, "gpfs_api_storage_pool_metadata_usage_ratio", labels, 0.5)
+}
+
 func TestParseGetentName(t *testing.T) {
 	if got := parseGetentName("alice:x:1000:1000::/home/alice:/bin/bash\n"); got != "alice" {
 		t.Fatalf("name=%q", got)

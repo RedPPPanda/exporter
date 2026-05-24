@@ -421,6 +421,19 @@ type filesetsResponse struct {
 	} `json:"filesets"`
 }
 
+type storagePoolsResponse struct {
+	StoragePools []storagePoolEntry `json:"storagePool"`
+}
+
+type storagePoolEntry struct {
+	StoragePoolName string  `json:"storagePoolName"`
+	FilesystemName  string  `json:"filesystemName"`
+	TotalDataKB     float64 `json:"totalDataInKB"`
+	FreeDataKB      float64 `json:"freeDataInKB"`
+	TotalMetaKB     float64 `json:"totalMetaInKB"`
+	FreeMetaKB      float64 `json:"freeMetaInKB"`
+}
+
 func (c *Collector) collectManagement(ctx context.Context, inst instance, username, password string) ([]metrics.Metric, error) {
 	filesystems, err := c.filesystemNames(ctx, inst, username, password, c.management.Filesystems)
 	if err != nil {
@@ -468,8 +481,54 @@ func (c *Collector) collectManagement(ctx context.Context, inst instance, userna
 				}
 			}
 		}
+		out = append(out, c.collectStoragePools(ctx, inst, username, password, fs)...)
 	}
 	return out, nil
+}
+
+func (c *Collector) collectStoragePools(ctx context.Context, inst instance, username, password, filesystem string) []metrics.Metric {
+	labels := map[string]string{"cluster": inst.name, "filesystem": filesystem}
+	var list storagePoolsResponse
+	if err := c.fetchAPI(ctx, inst, username, password, "/filesystems/"+url.PathEscape(filesystem)+"/pools", &list); err != nil {
+		return []metrics.Metric{{Name: "gpfs_api_storage_pools_scrape_up", Labels: labels, Value: 0}}
+	}
+	out := []metrics.Metric{
+		{Name: "gpfs_api_storage_pools_scrape_up", Labels: labels, Value: 1},
+		{Name: "gpfs_api_storage_pools", Labels: labels, Value: float64(len(list.StoragePools))},
+	}
+	for _, pool := range list.StoragePools {
+		if pool.StoragePoolName == "" {
+			continue
+		}
+		detail := pool
+		var detailResp storagePoolsResponse
+		if err := c.fetchAPI(ctx, inst, username, password, "/filesystems/"+url.PathEscape(filesystem)+"/pools/"+url.PathEscape(pool.StoragePoolName)+"?fields=:all:", &detailResp); err == nil && len(detailResp.StoragePools) > 0 {
+			detail = detailResp.StoragePools[0]
+		}
+		out = append(out, storagePoolMetrics(inst.name, filesystem, detail)...)
+	}
+	return out
+}
+
+func storagePoolMetrics(cluster, filesystem string, pool storagePoolEntry) []metrics.Metric {
+	labels := map[string]string{"cluster": cluster, "filesystem": filesystem, "pool": pool.StoragePoolName}
+	dataTotal := pool.TotalDataKB * 1024
+	dataFree := pool.FreeDataKB * 1024
+	dataUsed := dataTotal - dataFree
+	metaTotal := pool.TotalMetaKB * 1024
+	metaFree := pool.FreeMetaKB * 1024
+	metaUsed := metaTotal - metaFree
+	return []metrics.Metric{
+		{Name: "gpfs_api_storage_pool_info", Labels: labels, Value: 1},
+		{Name: "gpfs_api_storage_pool_data_total_bytes", Labels: labels, Value: dataTotal},
+		{Name: "gpfs_api_storage_pool_data_free_bytes", Labels: labels, Value: dataFree},
+		{Name: "gpfs_api_storage_pool_data_used_bytes", Labels: labels, Value: dataUsed},
+		{Name: "gpfs_api_storage_pool_data_usage_ratio", Labels: labels, Value: safeDiv(dataUsed, dataTotal)},
+		{Name: "gpfs_api_storage_pool_metadata_total_bytes", Labels: labels, Value: metaTotal},
+		{Name: "gpfs_api_storage_pool_metadata_free_bytes", Labels: labels, Value: metaFree},
+		{Name: "gpfs_api_storage_pool_metadata_used_bytes", Labels: labels, Value: metaUsed},
+		{Name: "gpfs_api_storage_pool_metadata_usage_ratio", Labels: labels, Value: safeDiv(metaUsed, metaTotal)},
+	}
 }
 
 type quotasResponse struct {
