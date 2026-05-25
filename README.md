@@ -1514,11 +1514,11 @@ slurm_global:
 执行命令：
 
 ```bash
-squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R"
+squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R<US>%V<US>%L"
 scontrol show nodes
 ```
 
-其中 `<US>` 是 ASCII Unit Separator 控制字符。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
+其中 `<US>` 是 ASCII Unit Separator 控制字符。扩展字段中，`%M` 是已运行时间，`%l` 是 time limit，`%S` 是开始时间，`%V` 是提交时间，`%L` 是剩余时间。collector 会先尝试扩展格式；如果现场 Slurm 版本不支持新增字段导致 `squeue` 失败，会自动回退到旧格式并继续采集基础 job/node 指标。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
 
 采集内容：
 
@@ -1530,6 +1530,12 @@ cluster_ext_slurm_job_cpus_requested{job_id="12345",job_name="train",user="alice
 cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_gres_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",gres="gpu:1"}
 cluster_ext_slurm_job_gpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_submit_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_start_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_elapsed_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_time_limit_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_time_left_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_queue_duration_seconds{job_id="12345",job_name="train",user="alice",state="pending",partition="gpu"}
 cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/collector/slurmparse"
@@ -68,21 +69,41 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
-	format := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
-	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", format}
-	raw, err := collector.RunCommand(ctx, c.squeue, args...)
+	raw, extended, err := c.queryJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
+	return c.parseJobs(raw, extended), nil
+}
+
+func (c *Collector) queryJobs(ctx context.Context) (string, bool, error) {
+	extendedFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
+	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", extendedFormat}
+	raw, err := collector.RunCommand(ctx, c.squeue, args...)
+	if err == nil {
+		return raw, true, nil
+	}
+
+	fallbackFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
+	raw, fallbackErr := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", fallbackFormat)
+	return raw, false, fallbackErr
+}
+
+func (c *Collector) parseJobs(raw string, extended bool) []metrics.Metric {
 	counts := map[string]int{}
 	var out []metrics.Metric
 	badRows := 0
+	now := time.Now()
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts, ok := slurmparse.SplitExact(line, 13)
+		expectedFields := 13
+		if extended {
+			expectedFields = 15
+		}
+		parts, ok := slurmparse.SplitExact(line, expectedFields)
 		if !ok {
 			badRows++
 			continue
@@ -108,6 +129,7 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 		)
 		out = appendFloat(out, "slurm_job_nodes_requested", parts[5], labels)
 		out = appendFloat(out, "slurm_job_cpus_requested", parts[6], labels)
+		appendJobTimeMetrics(&out, labels, state, parts, extended, now)
 		if mem := parseMemoryMB(parts[7]); mem >= 0 {
 			out = append(out, metrics.Metric{Name: "slurm_job_memory_requested_megabytes", Labels: labels, Value: mem})
 		}
@@ -124,7 +146,7 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 		parts := strings.Split(key, "\xff")
 		out = append(out, metrics.Metric{Name: "slurm_jobs", Labels: map[string]string{"state": parts[0], "partition": parts[1]}, Value: float64(count)})
 	}
-	return out, nil
+	return out
 }
 
 func (c *Collector) collectNodes(ctx context.Context) ([]metrics.Metric, error) {
@@ -231,6 +253,141 @@ func parseMemoryMB(raw string) float64 {
 		return -1
 	}
 	return value * multiplier
+}
+
+func appendJobTimeMetrics(out *[]metrics.Metric, labels map[string]string, state string, parts []string, extended bool, now time.Time) {
+	elapsed := parseSlurmDuration(parts[9])
+	if elapsed >= 0 {
+		*out = append(*out, metrics.Metric{Name: "slurm_job_elapsed_seconds", Labels: labels, Value: elapsed})
+	}
+	timeLimit := parseSlurmDuration(parts[10])
+	if timeLimit >= 0 {
+		*out = append(*out, metrics.Metric{Name: "slurm_job_time_limit_seconds", Labels: labels, Value: timeLimit})
+	}
+	startTS := parseSlurmTimestamp(parts[11], now.Location())
+	if startTS > 0 {
+		*out = append(*out, metrics.Metric{Name: "slurm_job_start_timestamp_seconds", Labels: labels, Value: startTS})
+	}
+	if !extended {
+		return
+	}
+	submitTS := parseSlurmTimestamp(parts[13], now.Location())
+	if submitTS > 0 {
+		*out = append(*out, metrics.Metric{Name: "slurm_job_submit_timestamp_seconds", Labels: labels, Value: submitTS})
+		if state == "pending" {
+			if queueSeconds := now.Sub(time.Unix(int64(submitTS), 0)).Seconds(); queueSeconds >= 0 {
+				*out = append(*out, metrics.Metric{Name: "slurm_job_queue_duration_seconds", Labels: labels, Value: queueSeconds})
+			}
+		} else if startTS > 0 && startTS >= submitTS {
+			*out = append(*out, metrics.Metric{Name: "slurm_job_queue_duration_seconds", Labels: labels, Value: startTS - submitTS})
+		}
+	}
+	timeLeft := parseSlurmDuration(parts[14])
+	if timeLeft >= 0 {
+		*out = append(*out, metrics.Metric{Name: "slurm_job_time_left_seconds", Labels: labels, Value: timeLeft})
+	}
+}
+
+func parseSlurmDuration(raw string) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return -1
+	}
+	switch strings.ToUpper(raw) {
+	case "N/A", "UNLIMITED", "INVALID", "NOT_SET", "UNKNOWN":
+		return -1
+	}
+	dayPart := ""
+	timePart := raw
+	if strings.Contains(raw, "-") {
+		parts := strings.SplitN(raw, "-", 2)
+		dayPart = parts[0]
+		timePart = parts[1]
+	}
+	days := int64(0)
+	if dayPart != "" {
+		value, err := strconv.ParseInt(dayPart, 10, 64)
+		if err != nil {
+			return -1
+		}
+		days = value
+	}
+	fields := strings.Split(timePart, ":")
+	var hours, minutes, seconds int64
+	switch len(fields) {
+	case 3:
+		var ok bool
+		hours, ok = parseIntField(fields[0])
+		if !ok {
+			return -1
+		}
+		minutes, ok = parseIntField(fields[1])
+		if !ok {
+			return -1
+		}
+		seconds, ok = parseIntField(fields[2])
+		if !ok {
+			return -1
+		}
+	case 2:
+		var ok bool
+		minutes, ok = parseIntField(fields[0])
+		if !ok {
+			return -1
+		}
+		seconds, ok = parseIntField(fields[1])
+		if !ok {
+			return -1
+		}
+	case 1:
+		value, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			return -1
+		}
+		minutes = value
+	default:
+		return -1
+	}
+	return float64(days*86400 + hours*3600 + minutes*60 + seconds)
+}
+
+func parseIntField(raw string) (int64, bool) {
+	value, err := strconv.ParseInt(strings.TrimSpace(raw), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return value, true
+}
+
+func parseSlurmTimestamp(raw string, loc *time.Location) float64 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	switch strings.ToUpper(raw) {
+	case "N/A", "NONE", "UNKNOWN", "NOT_SET", "INVALID":
+		return 0
+	}
+	layouts := []string{
+		time.RFC3339,
+		"2006-01-02T15:04:05",
+		"2006-01-02T15:04",
+		"2006-01-02 15:04:05",
+		"2006-01-02 15:04",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if strings.Contains(layout, "Z07") {
+			if ts, err := time.Parse(layout, raw); err == nil {
+				return float64(ts.Unix())
+			}
+			continue
+		}
+		if ts, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			return float64(ts.Unix())
+		}
+	}
+	return 0
 }
 
 func normalizeState(raw string) string {
