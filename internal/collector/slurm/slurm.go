@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/collector/slurmparse"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
@@ -189,20 +190,17 @@ func (c *Collector) schedulerSnapshot(ctx context.Context, node string) (schedul
 }
 
 func (c *Collector) runningJobUsers(ctx context.Context, node string) (map[string]string, error) {
-	out, err := collector.RunCommand(ctx, c.squeue, "-h", "-w", node, "-t", "RUNNING", "-o", "%i|%u")
+	out, err := collector.RunCommand(ctx, c.squeue, "-h", "-w", node, "-t", "RUNNING", "-o", slurmparse.Format("%i", "%u"))
 	if err != nil {
 		return nil, err
 	}
 	jobs := map[string]string{}
 	for _, line := range strings.Split(out, "\n") {
-		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) > 0 && parts[0] != "" {
-			user := ""
-			if len(parts) > 1 {
-				user = parts[1]
-			}
-			jobs[parts[0]] = user
+		parts, ok := slurmparse.SplitExact(line, 2)
+		if !ok || parts[0] == "" {
+			continue
 		}
+		jobs[parts[0]] = parts[1]
 	}
 	return jobs, nil
 }

@@ -1426,8 +1426,10 @@ slurm_program:
 `slurm_program` 的 `squeue` 默认也按本节点过滤：
 
 ```bash
-squeue -h -w <node> -t RUNNING,COMPLETING -o "%i|%u|%T"
+squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 ```
+
+其中 `<US>` 是 ASCII Unit Separator 控制字符。代码侧不用可见的 `|` 作为字段分隔，避免用户 job name 等字段里包含 `|` 时把行解析错位。
 
 这样不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
 
@@ -1505,9 +1507,11 @@ slurm_global:
 执行命令：
 
 ```bash
-squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i|%j|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
+squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R"
 scontrol show nodes
 ```
+
+其中 `<US>` 是 ASCII Unit Separator 控制字符。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
 
 采集内容：
 
@@ -1518,6 +1522,7 @@ cluster_ext_slurm_job_nodes_requested{job_id="12345",job_name="train",user="alic
 cluster_ext_slurm_job_cpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_gres_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",gres="gpu:1"}
+cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
 cluster_ext_slurm_node_state{node="gnode01",state="allocated"}
@@ -1557,8 +1562,10 @@ slurm_acct:
 执行命令：
 
 ```bash
-sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsable2 --noheader
+sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsable2 --noheader --delimiter=<US>
 ```
+
+如果现场 `sacct` 不支持 `--delimiter`，collector 会回退到 `--parsable2` 默认 `|` 分隔，并通过字段数和状态校验跳过异常行。
 
 采集内容：
 
@@ -1566,6 +1573,7 @@ sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsab
 cluster_ext_slurm_oom_jobs_total
 cluster_ext_slurm_oom_job_info{job_id="12345",job_name="train",user="alice",state="out_of_memory",exit_code="0:125",nodes="gnode01"}
 cluster_ext_slurm_acct_query_window_seconds
+cluster_ext_slurm_acct_parse_bad_rows_total
 ```
 
 说明：

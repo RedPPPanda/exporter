@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/collector/slurmparse"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
@@ -37,15 +38,20 @@ func (c *Collector) Name() string { return "slurm_acct" }
 
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	start := sinceStart(c.since)
-	raw, err := collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format=JobID,JobName,User,State,ExitCode,NodeList", "--parsable2", "--noheader")
+	raw, splitExact, err := c.queryAccounting(ctx, start)
 	if err != nil {
 		return nil, err
 	}
 	var out []metrics.Metric
 	totalOOM := 0
+	badRows := 0
 	for _, line := range strings.Split(raw, "\n") {
-		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) < 6 {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		parts, ok := splitExact(line, 6)
+		if !ok {
+			badRows++
 			continue
 		}
 		jobID := cleanJobID(parts[0])
@@ -53,6 +59,10 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		state := strings.ToUpper(strings.TrimSpace(parts[3]))
+		if !slurmparse.ValidState(state) {
+			badRows++
+			continue
+		}
 		exitCode := strings.TrimSpace(parts[4])
 		oom := isOOM(state, exitCode)
 		if !oom && !c.includeStates[state] {
@@ -74,8 +84,19 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	out = append(out,
 		metrics.Metric{Name: "slurm_oom_jobs_total", Value: float64(totalOOM)},
 		metrics.Metric{Name: "slurm_acct_query_window_seconds", Value: queryWindowSeconds(c.since)},
+		metrics.Metric{Name: "slurm_acct_parse_bad_rows_total", Value: float64(badRows)},
 	)
 	return out, nil
+}
+
+func (c *Collector) queryAccounting(ctx context.Context, start string) (string, func(string, int) ([]string, bool), error) {
+	args := []string{"-S", start, "-a", "--format=JobID,JobName,User,State,ExitCode,NodeList", "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
+	raw, err := collector.RunCommand(ctx, c.sacct, args...)
+	if err == nil {
+		return raw, slurmparse.SplitExact, nil
+	}
+	raw, err = collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format=JobID,JobName,User,State,ExitCode,NodeList", "--parsable2", "--noheader")
+	return raw, slurmparse.SplitPipeExact, err
 }
 
 func isOOM(state, exitCode string) bool {

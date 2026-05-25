@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/collector/slurmparse"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
@@ -67,7 +68,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
-	format := "%i|%j|%u|%T|%P|%D|%C|%m|%b|%M|%l|%S|%R"
+	format := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
 	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", format}
 	raw, err := collector.RunCommand(ctx, c.squeue, args...)
 	if err != nil {
@@ -75,22 +76,29 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	counts := map[string]int{}
 	var out []metrics.Metric
+	badRows := 0
 	for _, line := range strings.Split(raw, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		parts := strings.Split(line, "|")
-		if len(parts) < 13 {
+		parts, ok := slurmparse.SplitExact(line, 13)
+		if !ok {
+			badRows++
 			continue
 		}
-		jobID := strings.TrimSpace(parts[0])
-		jobName := strings.TrimSpace(parts[1])
-		user := strings.TrimSpace(parts[2])
+		jobID := parts[0]
+		jobName := parts[1]
+		user := parts[2]
+		if !slurmparse.ValidState(parts[3]) {
+			badRows++
+			continue
+		}
 		state := normalizeState(parts[3])
-		partition := strings.TrimSpace(parts[4])
-		reason := strings.TrimSpace(parts[12])
+		partition := parts[4]
+		reason := parts[12]
 		if jobID == "" {
+			badRows++
 			continue
 		}
 		labels := map[string]string{"job_id": jobID, "job_name": jobName, "user": user, "state": state, "partition": partition}
@@ -108,6 +116,7 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 		}
 		counts[state+"\xff"+partition]++
 	}
+	out = append(out, metrics.Metric{Name: "slurm_job_parse_bad_rows_total", Value: float64(badRows)})
 	for key, count := range counts {
 		parts := strings.Split(key, "\xff")
 		out = append(out, metrics.Metric{Name: "slurm_jobs", Labels: map[string]string{"state": parts[0], "partition": parts[1]}, Value: float64(count)})

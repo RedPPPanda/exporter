@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"node-metrics-exporter/internal/collector"
+	"node-metrics-exporter/internal/collector/slurmparse"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
@@ -205,7 +206,7 @@ func (c *Collector) classifyPID(pid int) (string, string) {
 
 func (c *Collector) squeueJobs(ctx context.Context) map[string]jobInfo {
 	out := map[string]jobInfo{}
-	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", "%i|%u|%T"}
+	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", slurmparse.Format("%i", "%u", "%T")}
 	if c.nodeName != "" {
 		args = append([]string{"-h", "-w", c.nodeName}, args[1:]...)
 	}
@@ -214,11 +215,11 @@ func (c *Collector) squeueJobs(ctx context.Context) map[string]jobInfo {
 		return out
 	}
 	for _, line := range strings.Split(raw, "\n") {
-		parts := strings.Split(strings.TrimSpace(line), "|")
-		if len(parts) < 3 {
+		parts, ok := slurmparse.SplitExact(line, 3)
+		if !ok || !slurmparse.ValidState(parts[2]) {
 			continue
 		}
-		out[cleanJobID(parts[0])] = jobInfo{user: strings.TrimSpace(parts[1]), state: strings.ToLower(strings.TrimSpace(parts[2]))}
+		out[cleanJobID(parts[0])] = jobInfo{user: parts[1], state: slurmparse.NormalizeState(parts[2])}
 	}
 	return out
 }
