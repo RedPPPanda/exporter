@@ -15,7 +15,9 @@ import (
 )
 
 type Collector struct {
-	prefer string
+	prefer               string
+	sysfsBasePath        string
+	counterPathTemplates []string
 }
 
 type port struct {
@@ -29,7 +31,17 @@ func New(cfg config.IBConfig) *Collector {
 	if cfg.Prefer == "" {
 		cfg.Prefer = "auto"
 	}
-	return &Collector{prefer: strings.ToLower(cfg.Prefer)}
+	if cfg.SysfsBasePath == "" {
+		cfg.SysfsBasePath = "/sys/class/infiniband"
+	}
+	if len(cfg.CounterPathTemplates) == 0 {
+		cfg.CounterPathTemplates = []string{"{base}/{hca}/ports/{port}/counters"}
+	}
+	return &Collector{
+		prefer:               strings.ToLower(cfg.Prefer),
+		sysfsBasePath:        cfg.SysfsBasePath,
+		counterPathTemplates: cfg.CounterPathTemplates,
+	}
 }
 
 func (c *Collector) Name() string { return "ib" }
@@ -67,10 +79,10 @@ func (c *Collector) collect(ctx context.Context) ([]port, string) {
 	try := func(name string) ([]port, bool) {
 		switch name {
 		case "sysfs":
-			ports, err := fromSysfs()
+			ports, err := c.fromSysfs()
 			return ports, err == nil
 		case "tools":
-			ports, err := fromTools(ctx)
+			ports, err := c.fromTools(ctx)
 			return ports, err == nil
 		case "net":
 			ports, err := fromNet()
@@ -93,8 +105,8 @@ func (c *Collector) collect(ctx context.Context) ([]port, string) {
 	return nil, "unknown"
 }
 
-func fromSysfs() ([]port, error) {
-	base := "/sys/class/infiniband"
+func (c *Collector) fromSysfs() ([]port, error) {
+	base := c.sysfsBasePath
 	entries, err := os.ReadDir(base)
 	if err != nil {
 		return nil, err
@@ -118,7 +130,7 @@ func fromSysfs() ([]port, error) {
 			state := readFirst(filepath.Join(portsDir, portID, "state"))
 			phys := readFirst(filepath.Join(portsDir, portID, "phys_state"))
 			rate := readFirst(filepath.Join(portsDir, portID, "rate"))
-			counterDir := filepath.Join(portsDir, portID, "counters")
+			counterDir := c.counterDir(base, hca, portID)
 			out = append(out, port{
 				hca: hca, port: portID, netdev: firstNetdev(filepath.Join(base, hca, "device", "net")),
 				state: state, physState: phys, rate: rate, up: upFromState(state),
@@ -136,7 +148,7 @@ func fromSysfs() ([]port, error) {
 	return out, nil
 }
 
-func fromTools(ctx context.Context) ([]port, error) {
+func (c *Collector) fromTools(ctx context.Context) ([]port, error) {
 	if _, err := exec.LookPath("ibstat"); err != nil {
 		return nil, err
 	}
@@ -157,12 +169,34 @@ func fromTools(ctx context.Context) ([]port, error) {
 				state = strings.TrimSpace(strings.TrimPrefix(line, "State:"))
 			}
 		}
-		out = append(out, port{hca: hca, port: "1", netdev: firstNetdev(filepath.Join("/sys/class/infiniband", hca, "device", "net")), state: state, up: upFromState(state), stateID: -1, physStateID: -1, rcvErrors: -1, linkDowned: -1, symbolErrors: -1})
+		out = append(out, port{hca: hca, port: "1", netdev: firstNetdev(filepath.Join(c.sysfsBasePath, hca, "device", "net")), state: state, up: upFromState(state), stateID: -1, physStateID: -1, rcvErrors: -1, linkDowned: -1, symbolErrors: -1})
 	}
 	if len(out) == 0 {
 		return nil, errors.New("no ibstat ports")
 	}
 	return out, nil
+}
+
+func (c *Collector) counterDir(base, hca, portID string) string {
+	replacements := map[string]string{
+		"{base}": base,
+		"{hca}":  hca,
+		"{port}": portID,
+	}
+	for _, tmpl := range c.counterPathTemplates {
+		path := strings.TrimSpace(tmpl)
+		for old, value := range replacements {
+			path = strings.ReplaceAll(path, old, value)
+		}
+		if info, err := os.Stat(path); err == nil && info.IsDir() {
+			return path
+		}
+	}
+	path := c.counterPathTemplates[0]
+	for old, value := range replacements {
+		path = strings.ReplaceAll(path, old, value)
+	}
+	return path
 }
 
 func fromNet() ([]port, error) {

@@ -168,8 +168,10 @@ type ServicesConfig struct {
 }
 
 type IBConfig struct {
-	CollectorConfig `yaml:",inline"`
-	Prefer          string `yaml:"prefer"`
+	CollectorConfig      `yaml:",inline"`
+	Prefer               string   `yaml:"prefer"`
+	SysfsBasePath        string   `yaml:"sysfs_base_path"`
+	CounterPathTemplates []string `yaml:"counter_path_templates"`
 }
 
 type PCIeAERConfig struct {
@@ -384,19 +386,24 @@ func Default() Config {
 		Metrics: MetricsConfig{Prefix: "node_ext", Groups: defaultNodeMetricGroups(), Endpoints: defaultNodeEndpoints()},
 		Runtime: RuntimeConfig{CollectionJitterRatio: 0.1},
 		Collectors: CollectorsConfig{
-			System:      SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
-			Network:     NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},
-			Diskstats:   DiskstatsConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), ExcludeDevices: []string{"^loop.*", "^ram.*", "^dm-.*"}},
-			Pressure:    PressureConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Resources: []string{"cpu", "memory", "io"}},
-			VMStat:      VMStatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"pgmajfault", "pswpin", "pswpout", "oom_kill", "allocstall_normal", "pgscan_kswapd", "pgsteal_kswapd"}},
-			Sockstat:    enabled(30*time.Second, 3*time.Second),
-			Ethtool:     EthtoolConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}, Command: "ethtool"},
-			Netstat:     NetstatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"Tcp_RetransSegs", "Tcp_InSegs", "Tcp_OutSegs", "Tcp_CurrEstab", "Ip_InDiscards", "Ip_OutDiscards"}},
-			Textfile:    TextfileConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, Directories: []string{"/var/lib/node_exporter/textfile_collector"}, MaxFileSizeBytes: 1048576},
-			Filesystem:  FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}, CheckAllMountsHealth: false},
-			Checks:      ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
-			Services:    ServicesConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
-			IB:          IBConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), Prefer: "auto"},
+			System:     SystemConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second)},
+			Network:    NetworkConfig{CollectorConfig: enabled(10*time.Second, 3*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}},
+			Diskstats:  DiskstatsConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), ExcludeDevices: []string{"^loop.*", "^ram.*", "^dm-.*"}},
+			Pressure:   PressureConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Resources: []string{"cpu", "memory", "io"}},
+			VMStat:     VMStatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"pgmajfault", "pswpin", "pswpout", "oom_kill", "allocstall_normal", "pgscan_kswapd", "pgsteal_kswapd"}},
+			Sockstat:   enabled(30*time.Second, 3*time.Second),
+			Ethtool:    EthtoolConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^br-.*"}, Command: "ethtool"},
+			Netstat:    NetstatConfig{CollectorConfig: enabled(30*time.Second, 3*time.Second), Fields: []string{"Tcp_RetransSegs", "Tcp_InSegs", "Tcp_OutSegs", "Tcp_CurrEstab", "Ip_InDiscards", "Ip_OutDiscards"}},
+			Textfile:   TextfileConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, Directories: []string{"/var/lib/node_exporter/textfile_collector"}, MaxFileSizeBytes: 1048576},
+			Filesystem: FilesystemConfig{CollectorConfig: enabled(30*time.Second, 5*time.Second), ExcludeFSTypes: []string{"tmpfs", "devtmpfs", "overlay", "squashfs", "proc", "sysfs", "cgroup", "cgroup2", "devpts", "securityfs", "debugfs", "tracefs", "bpf", "pstore", "efivarfs", "configfs", "fusectl", "mqueue", "hugetlbfs", "autofs", "binfmt_misc", "rpc_pipefs"}, ExcludeMountpoints: []string{"^/run", "^/var/lib/docker", "^/sys/fs/cgroup"}, CheckAllMountsHealth: false},
+			Checks:     ChecksConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}},
+			Services:   ServicesConfig{CollectorConfig: enabled(60*time.Second, 5*time.Second), Names: []string{"gpfs.service", "slurmd.service", "munge.service"}},
+			IB: IBConfig{
+				CollectorConfig:      enabled(30*time.Second, 5*time.Second),
+				Prefer:               "auto",
+				SysfsBasePath:        "/sys/class/infiniband",
+				CounterPathTemplates: []string{"{base}/{hca}/ports/{port}/counters"},
+			},
 			EDAC:        CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{5 * time.Second}},
 			PCIeAER:     PCIeAERConfig{CollectorConfig: CollectorConfig{Enabled: true, Interval: Duration{300 * time.Second}, Timeout: Duration{10 * time.Second}}, Roots: []string{"/sys/devices"}, MaxWalkDepth: 12},
 			NetdevStats: NetdevStatsConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{5 * time.Second}}, ExcludeInterfaces: []string{"^lo$", "^docker.*", "^veth.*", "^cni.*", "^flannel.*", "^br-.*", "^virbr.*", "^tap.*", "^tun.*", "^wg.*"}, IncludeStats: []string{"rx_errors", "tx_errors", "rx_dropped", "tx_dropped", "rx_crc_errors", "rx_frame_errors", "tx_carrier_errors", "collisions"}},

@@ -175,6 +175,9 @@ collectors:
         interval: 30s
         timeout: 5s
         prefer: auto
+        sysfs_base_path: /sys/class/infiniband
+        counter_path_templates:
+            - '{base}/{hca}/ports/{port}/counters'
     edac:
         enabled: true
         interval: 5m0s

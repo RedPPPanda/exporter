@@ -867,11 +867,16 @@ ib:
   interval: 30s
   timeout: 5s
   prefer: "auto"
+  sysfs_base_path: /sys/class/infiniband
+  counter_path_templates:
+    - "{base}/{hca}/ports/{port}/counters"
 ```
 
 参数：
 
 - `prefer`：IB 状态来源优先级，可选 `auto`、`sysfs`、`tools`、`net`。
+- `sysfs_base_path`：IB sysfs 根路径，默认 `/sys/class/infiniband`。
+- `counter_path_templates`：端口计数器目录模板，按顺序尝试。支持 `{base}`、`{hca}`、`{port}` 占位符，默认 `{base}/{hca}/ports/{port}/counters`。不同节点类型的路径不一致时，可以在这里添加额外模板。
 
 采集来源：
 
@@ -896,7 +901,7 @@ node_ext_ib_source{source="sysfs"} 1
 说明：
 
 - `ib_port_up=1` 表示端口处于 ACTIVE/UP 状态。
-- `ib_port_*_total` 来自 `/sys/class/infiniband/<hca>/ports/<port>/counters`，用于发现链路错误和端口抖动。
+- `ib_port_*_total` 来自 `counter_path_templates` 匹配到的 counter 目录，默认是 `/sys/class/infiniband/<hca>/ports/<port>/counters`，用于发现链路错误和端口抖动。
 - `ib_source` 表示本次采集使用的数据来源。
 
 ## edac collector
