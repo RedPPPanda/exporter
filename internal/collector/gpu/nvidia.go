@@ -34,6 +34,13 @@ type jobGPUAgg struct {
 	processes       int
 }
 
+type slurmGPUEnv struct {
+	jobID              string
+	cudaVisibleDevices string
+	slurmStepGPUs      string
+	slurmJobGPUs       string
+}
+
 func NewNVIDIA(cfg config.NVIDIAConfig) *NVIDIA {
 	if cfg.Command == "" {
 		cfg.Command = "nvidia-smi"
@@ -187,7 +194,8 @@ func (c *NVIDIA) collectApps(ctx context.Context) []metrics.Metric {
 		if pid == "" || uuid == "" || used < 0 {
 			continue
 		}
-		jobID := slurmJobID(pid)
+		env := slurmEnv(pid)
+		jobID := env.jobID
 		uid := processUID(pid)
 		user := c.resolveUID(ctx, uid)
 		labels := map[string]string{"pid": pid, "uuid": uuid, "process": processName}
@@ -198,6 +206,14 @@ func (c *NVIDIA) collectApps(ctx context.Context) []metrics.Metric {
 			labels["user"] = user
 		}
 		ms = append(ms, metrics.Metric{Name: "gpu_process_memory_used_bytes", Labels: labels, Value: used})
+		if jobID != "" && (env.cudaVisibleDevices != "" || env.slurmStepGPUs != "" || env.slurmJobGPUs != "") {
+			allocLabels := merge(labels, map[string]string{
+				"cuda_visible_devices": env.cudaVisibleDevices,
+				"slurm_step_gpus":      env.slurmStepGPUs,
+				"slurm_job_gpus":       env.slurmJobGPUs,
+			})
+			ms = append(ms, metrics.Metric{Name: "slurm_job_gpu_allocation_info", Labels: allocLabels, Value: 1})
+		}
 		if jobID != "" {
 			key := jobID + "\xff" + uuid + "\xff" + user
 			if _, ok := jobAggs[key]; !ok {
@@ -288,20 +304,34 @@ func merge(a, b map[string]string) map[string]string {
 	return out
 }
 
-func slurmJobID(pid string) string {
+func slurmEnv(pid string) slurmGPUEnv {
 	data, err := os.ReadFile(filepath.Join("/proc", pid, "environ"))
 	if err != nil {
-		return ""
+		return slurmGPUEnv{}
 	}
+	env := slurmGPUEnv{}
 	for _, item := range strings.Split(string(data), "\x00") {
 		if strings.HasPrefix(item, "SLURM_JOB_ID=") {
-			return strings.TrimPrefix(item, "SLURM_JOB_ID=")
+			env.jobID = strings.TrimPrefix(item, "SLURM_JOB_ID=")
+			continue
 		}
 		if strings.HasPrefix(item, "SLURM_JOBID=") {
-			return strings.TrimPrefix(item, "SLURM_JOBID=")
+			env.jobID = strings.TrimPrefix(item, "SLURM_JOBID=")
+			continue
+		}
+		if strings.HasPrefix(item, "CUDA_VISIBLE_DEVICES=") {
+			env.cudaVisibleDevices = strings.TrimPrefix(item, "CUDA_VISIBLE_DEVICES=")
+			continue
+		}
+		if strings.HasPrefix(item, "SLURM_STEP_GPUS=") {
+			env.slurmStepGPUs = strings.TrimPrefix(item, "SLURM_STEP_GPUS=")
+			continue
+		}
+		if strings.HasPrefix(item, "SLURM_JOB_GPUS=") {
+			env.slurmJobGPUs = strings.TrimPrefix(item, "SLURM_JOB_GPUS=")
 		}
 	}
-	return ""
+	return env
 }
 
 func processUID(pid string) string {

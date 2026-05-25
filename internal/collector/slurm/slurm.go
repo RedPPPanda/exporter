@@ -149,6 +149,16 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	if gres := fields["Gres"]; gres != "" {
 		ms = append(ms, metrics.Metric{Name: "slurm_node_gres_info", Labels: map[string]string{"node": node, "gres": gres}, Value: 1})
 	}
+	totalGPUs := slurmparse.ParseGPUCount(fields["CfgTRES"])
+	if totalGPUs <= 0 {
+		totalGPUs = slurmparse.ParseGPUCount(fields["Gres"])
+	}
+	if totalGPUs > 0 {
+		ms = append(ms, metrics.Metric{Name: "slurm_node_gpus_total", Labels: labels, Value: totalGPUs})
+	}
+	if allocatedGPUs := slurmparse.ParseGPUCount(fields["AllocTRES"]); allocatedGPUs > 0 {
+		ms = append(ms, metrics.Metric{Name: "slurm_node_gpus_allocated", Labels: labels, Value: allocatedGPUs})
+	}
 	runningJobUsers := snapshot.runningJobUsers
 	runningJobsKnown := snapshot.runningKnown
 	if runningJobsKnown {

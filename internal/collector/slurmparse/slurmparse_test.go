@@ -31,3 +31,21 @@ func TestValidState(t *testing.T) {
 		}
 	}
 }
+
+func TestParseGPUCount(t *testing.T) {
+	tests := map[string]float64{
+		"gres/gpu=4":                      4,
+		"gres/gpu:a100=8":                 8,
+		"cpu=64,mem=256G,gres/gpu:a100=2": 2,
+		"gpu:a100:8":                      8,
+		"gpu:a100:8(S:0-1)":               8,
+		"gpu:2,mps:100":                   2,
+		"(null)":                          0,
+		"cpu=64,mem=256G":                 0,
+	}
+	for raw, want := range tests {
+		if got := ParseGPUCount(raw); got != want {
+			t.Fatalf("ParseGPUCount(%q)=%v want %v", raw, got, want)
+		}
+	}
+}

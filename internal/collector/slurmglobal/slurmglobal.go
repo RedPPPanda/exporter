@@ -113,6 +113,9 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 		}
 		if gres := strings.TrimSpace(parts[8]); gres != "" && gres != "N/A" {
 			out = append(out, metrics.Metric{Name: "slurm_job_gres_info", Labels: merge(labels, map[string]string{"gres": gres}), Value: 1})
+			if gpus := slurmparse.ParseGPUCount(gres); gpus > 0 {
+				out = append(out, metrics.Metric{Name: "slurm_job_gpus_requested", Labels: labels, Value: gpus})
+			}
 		}
 		counts[state+"\xff"+partition]++
 	}
@@ -148,6 +151,16 @@ func (c *Collector) collectNodes(ctx context.Context) ([]metrics.Metric, error) 
 		out = appendFloat(out, "slurm_node_memory_allocated_megabytes", fields["AllocMem"], labels)
 		if gres := fields["Gres"]; gres != "" && gres != "(null)" {
 			out = append(out, metrics.Metric{Name: "slurm_node_gres_info", Labels: map[string]string{"node": name, "gres": gres}, Value: 1})
+		}
+		totalGPUs := slurmparse.ParseGPUCount(fields["CfgTRES"])
+		if totalGPUs <= 0 {
+			totalGPUs = slurmparse.ParseGPUCount(fields["Gres"])
+		}
+		if totalGPUs > 0 {
+			out = append(out, metrics.Metric{Name: "slurm_node_gpus_total", Labels: labels, Value: totalGPUs})
+		}
+		if allocatedGPUs := slurmparse.ParseGPUCount(fields["AllocTRES"]); allocatedGPUs > 0 {
+			out = append(out, metrics.Metric{Name: "slurm_node_gpus_allocated", Labels: labels, Value: allocatedGPUs})
 		}
 	}
 	return out, nil

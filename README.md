@@ -1052,6 +1052,7 @@ node_ext_gpu_pcie_link_gen_current{index="0",uuid="GPU-xxx",name="Tesla V100-PCI
 node_ext_gpu_pcie_link_width_current{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_fan_speed_ratio{index="0",uuid="GPU-xxx",name="Tesla V100-PCIE-32GB"}
 node_ext_gpu_process_memory_used_bytes{pid="1234",uuid="GPU-xxx",process="python",job_id="12345",user="alice"}
+node_ext_slurm_job_gpu_allocation_info{job_id="12345",pid="1234",uuid="GPU-xxx",process="python",user="alice",cuda_visible_devices="0",slurm_step_gpus="0",slurm_job_gpus="0"}
 node_ext_slurm_job_gpu_memory_used_bytes{job_id="12345",uuid="GPU-xxx",user="alice"}
 node_ext_slurm_job_gpu_processes{job_id="12345",uuid="GPU-xxx",user="alice"}
 ```
@@ -1062,6 +1063,7 @@ node_ext_slurm_job_gpu_processes{job_id="12345",uuid="GPU-xxx",user="alice"}
 - 显存从 MiB 转为 bytes。
 - 进程级 GPU 显存来自 `--query-compute-apps`。
 - 如果进程环境变量里存在 `SLURM_JOB_ID` 或 `SLURM_JOBID`，会聚合出 Slurm job 级 GPU 显存。
+- 如果进程环境变量里存在 `CUDA_VISIBLE_DEVICES`、`SLURM_STEP_GPUS` 或 `SLURM_JOB_GPUS`，会输出 `slurm_job_gpu_allocation_info`，用于把 Slurm 分配视角和 `nvidia-smi` 实际使用的 GPU UUID 关联起来。
 - 这不是完整 DCGM API 实现，但覆盖了 DCGM exporter 中常用的基础 GPU 运行状态、功率、时钟、PCIe 和进程显存指标。
 - `basic` 档只查基础状态、利用率、显存、温度、功率和风扇；`extended` 额外查 power limit、时钟和 PCIe 链路。
 - ECC、XID、NVLink、MIG、profiling 指标后续需要 DCGM/hostengine 模式或额外命令支持。
@@ -1522,6 +1524,7 @@ cluster_ext_slurm_job_nodes_requested{job_id="12345",job_name="train",user="alic
 cluster_ext_slurm_job_cpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_gres_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",gres="gpu:1"}
+cluster_ext_slurm_job_gpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
@@ -1531,6 +1534,8 @@ cluster_ext_slurm_node_cpus_allocated{node="gnode01"}
 cluster_ext_slurm_node_memory_total_megabytes{node="gnode01"}
 cluster_ext_slurm_node_memory_allocated_megabytes{node="gnode01"}
 cluster_ext_slurm_node_gres_info{node="gnode01",gres="gpu:v100:2"}
+cluster_ext_slurm_node_gpus_total{node="gnode01"}
+cluster_ext_slurm_node_gpus_allocated{node="gnode01"}
 ```
 
 说明：
