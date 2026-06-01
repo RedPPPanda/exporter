@@ -80,10 +80,11 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("21. collectors.ipmi")
 		fmt.Println("22. collectors.slurm")
 		fmt.Println("23. collectors.slurm_program")
-		fmt.Println("24. collectors.slurm_acct")
-		fmt.Println("25. collectors.gpfs_api")
-		fmt.Println("26. collectors.users")
-		fmt.Println("27. collectors.gpfs")
+		fmt.Println("24. collectors.slurm_global")
+		fmt.Println("25. collectors.slurm_acct")
+		fmt.Println("26. collectors.gpfs_api")
+		fmt.Println("27. collectors.users")
+		fmt.Println("28. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -137,12 +138,14 @@ func (ui *UI) mainMenu() error {
 		case "23":
 			ui.editSlurmProgram()
 		case "24":
-			ui.editSlurmAcct()
+			ui.editSlurmGlobal()
 		case "25":
-			ui.editGPFSAPI()
+			ui.editSlurmAcct()
 		case "26":
-			ui.editUsers()
+			ui.editGPFSAPI()
 		case "27":
+			ui.editUsers()
+		case "28":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -991,6 +994,57 @@ func (ui *UI) editSlurmProgramCgroup() {
 			ui.editStringList("job_dir_patterns", &cg.JobDirPatterns)
 		case "5":
 			ui.editStringList("proc_file_patterns", &cg.ProcFilePatterns)
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editSlurmGlobal() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.SlurmGlobal
+		fmt.Println("collectors.slurm_global")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. scontrol:", c.Scontrol)
+		fmt.Println("3. squeue:", c.Squeue)
+		fmt.Println("4. include_jobs:", c.IncludeJobs)
+		fmt.Println("5. include_nodes:", c.IncludeNodes)
+		fmt.Println("6. include_job_nodes:", c.IncludeJobNodes)
+		fmt.Println("7. job_node_cache_ttl:", c.JobNodeCacheTTL.Duration)
+		fmt.Println("8. job_node_failed_retry_ttl:", c.JobNodeFailedRetryTTL.Duration)
+		fmt.Println("9. job_node_retain_ttl:", c.JobNodeRetainTTL.Duration)
+		fmt.Println("10. states")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.slurm_global", &c.CollectorConfig)
+		case "2":
+			c.Scontrol = ui.promptDefault("scontrol", c.Scontrol)
+			ui.dirty = true
+		case "3":
+			c.Squeue = ui.promptDefault("squeue", c.Squeue)
+			ui.dirty = true
+		case "4":
+			c.IncludeJobs = ui.promptBool("include_jobs", c.IncludeJobs)
+			ui.dirty = true
+		case "5":
+			c.IncludeNodes = ui.promptBool("include_nodes", c.IncludeNodes)
+			ui.dirty = true
+		case "6":
+			c.IncludeJobNodes = ui.promptBool("include_job_nodes", c.IncludeJobNodes)
+			ui.dirty = true
+		case "7":
+			c.JobNodeCacheTTL.Duration = ui.promptDuration("job_node_cache_ttl", c.JobNodeCacheTTL.Duration)
+			ui.dirty = true
+		case "8":
+			c.JobNodeFailedRetryTTL.Duration = ui.promptDuration("job_node_failed_retry_ttl", c.JobNodeFailedRetryTTL.Duration)
+			ui.dirty = true
+		case "9":
+			c.JobNodeRetainTTL.Duration = ui.promptDuration("job_node_retain_ttl", c.JobNodeRetainTTL.Duration)
+			ui.dirty = true
+		case "10":
+			ui.editStringList("states", &c.States)
 		case "b":
 			return
 		}
