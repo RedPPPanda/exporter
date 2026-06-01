@@ -52,12 +52,65 @@ func TestParseJobsExtendedTimeMetrics(t *testing.T) {
 	assertMetric(t, out, "slurm_job_queue_duration_seconds", 1800)
 }
 
+func TestParseJobNodeDetail(t *testing.T) {
+	raw := `JobId=918960 JobName=job_name
+   UserId=lixx(11935) GroupId=scms(10035)
+   Account=lixx QOS=qos_cpu_96c3tb
+   JobState=RUNNING Reason=None
+   Partition=CPU-96C3TB
+   NodeList=fnode02
+   NumNodes=1 NumCPUs=96 NumTasks=96 CPUs/Task=1
+   TRES=cpu=96,node=1,billing=96
+   JOB_GRES=(null)
+     Nodes=fnode02 CPU_IDs=0-95 Mem=3000000M GRES=
+`
+	out := parseJobNodeDetail(raw, jobSummary{})
+	assertMetric(t, out, "slurm_job_node_cpus_allocated", 96)
+	assertMetric(t, out, "slurm_job_node_memory_allocated_bytes", 3000000*1024*1024)
+	assertLabel(t, out, "slurm_job_node_info", "node", "fnode02")
+	assertLabel(t, out, "slurm_job_node_info", "user", "lixx")
+	assertLabel(t, out, "slurm_job_node_info", "account", "lixx")
+}
+
+func TestParseJobNodeDetailEstimatesFromNodeList(t *testing.T) {
+	raw := `JobId=1 JobName=test UserId=alice(1000) Account=alice JobState=RUNNING Partition=cpu NodeList=cnode[01-02] NumCPUs=64`
+	out := parseJobNodeDetail(raw, jobSummary{})
+	assertMetric(t, out, "slurm_job_node_cpus_allocated", 32)
+	assertMetric(t, out, "slurm_job_node_allocation_estimated", 1)
+}
+
+func TestExpandNodeList(t *testing.T) {
+	got := expandNodeList("cnode[01-03,10],gnode02")
+	want := []string{"cnode01", "cnode02", "cnode03", "cnode10", "gnode02"}
+	if len(got) != len(want) {
+		t.Fatalf("expandNodeList length = %d, want %d: %#v", len(got), len(want), got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("expandNodeList[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func assertMetric(t *testing.T, got []metrics.Metric, name string, want float64) {
 	t.Helper()
 	for _, metric := range got {
 		if metric.Name == name {
 			if metric.Value != want {
 				t.Fatalf("%s = %v, want %v", name, metric.Value, want)
+			}
+			return
+		}
+	}
+	t.Fatalf("metric %s not found", name)
+}
+
+func assertLabel(t *testing.T, got []metrics.Metric, name, label, want string) {
+	t.Helper()
+	for _, metric := range got {
+		if metric.Name == name {
+			if metric.Labels[label] != want {
+				t.Fatalf("%s label %s = %q, want %q", name, label, metric.Labels[label], want)
 			}
 			return
 		}

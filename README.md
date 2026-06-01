@@ -1496,6 +1496,10 @@ slurm_global:
   squeue: "squeue"
   include_jobs: true
   include_nodes: true
+  include_job_nodes: true
+  job_node_cache_ttl: 24h
+  job_node_failed_retry_ttl: 1m
+  job_node_retain_ttl: 10m
   states:
     - RUNNING
     - PENDING
@@ -1509,12 +1513,18 @@ slurm_global:
 - `scontrol`：全局 node 状态来源。
 - `include_jobs`：是否采集全局 job 列表。
 - `include_nodes`：是否采集 Slurm node 状态。
+- `include_job_nodes`：是否采集 running/completing job 的节点级分配详情。启用后，collector 会先用 `squeue` 发现当前运行作业，然后对首次出现或缓存过期的作业执行一次 `scontrol show job -d <job_id>`。
+- `job_node_cache_ttl`：成功解析后的 job-node 分配缓存时间，默认 `24h`。通常作业开始运行后的节点分配不会变化，所以不需要每轮重复查询。
+- `job_node_failed_retry_ttl`：某个 job-node 分配详情查询失败后的重试间隔，默认 `1m`。
+- `job_node_retain_ttl`：作业从 `squeue` 消失后，已缓存指标继续保留的时间，默认 `10m`，用于避免 Prometheus 短暂空洞。
 - `states`：要从 `squeue` 查询的 job 状态列表，默认只查常用活动状态，避免把历史完成作业拉进 exporter。
 
 执行命令：
 
 ```bash
 squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R<US>%V<US>%L"
+squeue -h -t RUNNING,COMPLETING -o "%i<US>%j<US>%u<US>%T<US>%P"
+scontrol show job -d <job_id>
 scontrol show nodes
 ```
 
@@ -1536,6 +1546,15 @@ cluster_ext_slurm_job_elapsed_seconds{job_id="12345",job_name="train",user="alic
 cluster_ext_slurm_job_time_limit_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_time_left_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_queue_duration_seconds{job_id="12345",job_name="train",user="alice",state="pending",partition="gpu"}
+cluster_ext_slurm_job_node_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_cpus_allocated{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_memory_allocated_bytes{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_gres_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01",gres="gpu:4"}
+cluster_ext_slurm_job_node_allocation_estimated{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_jobs_discovered
+cluster_ext_slurm_job_node_cache_entries
+cluster_ext_slurm_job_node_cache_hits
+cluster_ext_slurm_job_node_query_failures
 cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}

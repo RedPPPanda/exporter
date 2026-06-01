@@ -411,6 +411,10 @@ collectors:
         squeue: squeue
         include_jobs: true
         include_nodes: true
+        include_job_nodes: true
+        job_node_cache_ttl: 24h0m0s
+        job_node_failed_retry_ttl: 1m0s
+        job_node_retain_ttl: 10m0s
         states:
             - RUNNING
             - PENDING
