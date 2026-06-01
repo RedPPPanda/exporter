@@ -303,7 +303,11 @@ collectors:
         include_process_info: false
         max_processes_per_job: 20
         squeue: squeue
+        scontrol: scontrol
         node_name: ""
+        scontrol_fallback: true
+        scontrol_cache_ttl: 24h0m0s
+        scontrol_retry_ttl: 1m0s
         states:
             - RUNNING
             - COMPLETING

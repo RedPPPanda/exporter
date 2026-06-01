@@ -263,8 +263,12 @@ type SlurmProgramConfig struct {
 	IncludeProcessInfo bool                    `yaml:"include_process_info"`
 	MaxProcessesPerJob int                     `yaml:"max_processes_per_job"`
 	Squeue             string                  `yaml:"squeue"`
+	Scontrol           string                  `yaml:"scontrol"`
 	NodeName           string                  `yaml:"node_name"`
 	States             []string                `yaml:"states"`
+	ScontrolFallback   bool                    `yaml:"scontrol_fallback"`
+	ScontrolCacheTTL   Duration                `yaml:"scontrol_cache_ttl"`
+	ScontrolRetryTTL   Duration                `yaml:"scontrol_retry_ttl"`
 	Cgroup             SlurmCgroupConfig       `yaml:"cgroup"`
 	Rules              SlurmProgramRulesConfig `yaml:"rules"`
 }
@@ -460,7 +464,11 @@ func Default() Config {
 				IncludeProcessInfo: false,
 				MaxProcessesPerJob: 20,
 				Squeue:             "squeue",
+				Scontrol:           "scontrol",
 				States:             []string{"RUNNING", "COMPLETING"},
+				ScontrolFallback:   true,
+				ScontrolCacheTTL:   Duration{24 * time.Hour},
+				ScontrolRetryTTL:   Duration{time.Minute},
 				Cgroup: SlurmCgroupConfig{
 					Enabled:          true,
 					Roots:            []string{"/sys/fs/cgroup/system.slice/slurmstepd.scope", "/sys/fs/cgroup/slurm", "/sys/fs/cgroup"},

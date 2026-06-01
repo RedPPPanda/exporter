@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/collector/slurmparse"
@@ -20,13 +22,19 @@ type Collector struct {
 	includeProcessInfo bool
 	maxProcessesPerJob int
 	squeue             string
+	scontrol           string
 	nodeName           string
 	states             []string
+	scontrolFallback   bool
+	scontrolCacheTTL   time.Duration
+	scontrolRetryTTL   time.Duration
 	cgroup             config.SlurmCgroupConfig
 	jobDirPatterns     []*regexp.Regexp
 	ignore             map[string]bool
 	exact              map[string]string
 	regex              []regexRule
+	jobDetailMu        sync.Mutex
+	jobDetailCache     map[string]jobDetailCacheEntry
 }
 
 type regexRule struct {
@@ -40,15 +48,32 @@ type jobInfo struct {
 
 type jobAgg struct {
 	program   string
+	source    string
 	user      string
 	state     string
 	processes int
 	commands  map[string]int
 }
 
+type programDetection struct {
+	program string
+	command string
+	source  string
+	score   int
+}
+
+type jobDetailCacheEntry struct {
+	detection programDetection
+	expiresAt time.Time
+	ok        bool
+}
+
 func New(cfg config.SlurmProgramConfig) *Collector {
 	if cfg.Squeue == "" {
 		cfg.Squeue = "squeue"
+	}
+	if cfg.Scontrol == "" {
+		cfg.Scontrol = "scontrol"
 	}
 	if cfg.NodeName == "" {
 		host, _ := os.Hostname()
@@ -59,6 +84,12 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 	}
 	if cfg.MaxProcessesPerJob <= 0 {
 		cfg.MaxProcessesPerJob = 20
+	}
+	if cfg.ScontrolCacheTTL.Duration <= 0 {
+		cfg.ScontrolCacheTTL.Duration = 24 * time.Hour
+	}
+	if cfg.ScontrolRetryTTL.Duration <= 0 {
+		cfg.ScontrolRetryTTL.Duration = time.Minute
 	}
 	if len(cfg.Cgroup.ProcFilePatterns) == 0 {
 		cfg.Cgroup.ProcFilePatterns = []string{"cgroup.procs", "tasks"}
@@ -80,7 +111,25 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 			rules = append(rules, regexRule{re: re, program: r.Program})
 		}
 	}
-	return &Collector{includeUserLabel: cfg.IncludeUserLabel, includeJobInfo: cfg.IncludeJobInfo, includeProcessInfo: cfg.IncludeProcessInfo, maxProcessesPerJob: cfg.MaxProcessesPerJob, squeue: cfg.Squeue, nodeName: cfg.NodeName, states: cfg.States, cgroup: cfg.Cgroup, jobDirPatterns: collector.CompileRegexps(cfg.Cgroup.JobDirPatterns), ignore: ignore, exact: exact, regex: rules}
+	return &Collector{
+		includeUserLabel:   cfg.IncludeUserLabel,
+		includeJobInfo:     cfg.IncludeJobInfo,
+		includeProcessInfo: cfg.IncludeProcessInfo,
+		maxProcessesPerJob: cfg.MaxProcessesPerJob,
+		squeue:             cfg.Squeue,
+		scontrol:           cfg.Scontrol,
+		nodeName:           cfg.NodeName,
+		states:             cfg.States,
+		scontrolFallback:   cfg.ScontrolFallback,
+		scontrolCacheTTL:   cfg.ScontrolCacheTTL.Duration,
+		scontrolRetryTTL:   cfg.ScontrolRetryTTL.Duration,
+		cgroup:             cfg.Cgroup,
+		jobDirPatterns:     collector.CompileRegexps(cfg.Cgroup.JobDirPatterns),
+		ignore:             ignore,
+		exact:              exact,
+		regex:              rules,
+		jobDetailCache:     map[string]jobDetailCacheEntry{},
+	}
 }
 
 func (c *Collector) Name() string { return "slurm_program" }
@@ -97,9 +146,11 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	aggs := map[string]*jobAgg{}
 	programJobs := map[string]int{}
 	programProcs := map[string]int{}
+	sourceJobs := map[string]int{}
 	var out []metrics.Metric
 	staleJobs := 0
 	staleJobsWithProcesses := 0
+	scontrolFallbacks := 0
 	for jobID, pids := range jobs {
 		info, running := sq[jobID]
 		if !running {
@@ -109,30 +160,39 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			}
 			continue
 		}
-		agg := &jobAgg{program: "other", user: info.user, state: info.state, commands: map[string]int{}}
+		agg := &jobAgg{program: "other", source: "unknown", user: info.user, state: info.state, commands: map[string]int{}}
 		if agg.state == "" {
 			agg.state = "unknown"
 		}
+		best := programDetection{program: "other", source: "unknown"}
 		for pid := range pids {
-			program, command := c.classifyPID(pid)
-			if command != "" {
-				agg.commands[command]++
+			detection := c.classifyPID(pid)
+			if detection.command != "" {
+				agg.commands[detection.command]++
 			}
-			if program != "" && program != "other" && agg.program == "other" {
-				agg.program = program
+			if betterDetection(detection, best) {
+				best = detection
 			}
 			if agg.user == "" {
 				agg.user = uidToUser(processUID(pid))
 			}
 			agg.processes++
 			if c.includeProcessInfo && agg.processes <= c.maxProcessesPerJob {
-				labels := map[string]string{"job_id": jobID, "pid": strconv.Itoa(pid), "program": programOrOther(program), "command": command}
+				labels := map[string]string{"job_id": jobID, "pid": strconv.Itoa(pid), "program": programOrOther(detection.program), "command": detection.command, "source": sourceOrUnknown(detection.source)}
 				if c.includeUserLabel {
 					labels["user"] = userOrUnknown(agg.user)
 				}
 				out = append(out, metrics.Metric{Name: "slurm_program_process_info", Labels: labels, Value: 1})
 			}
 		}
+		if c.scontrolFallback && (best.program == "" || best.program == "other") {
+			if detection, ok := c.classifyJobDetail(ctx, jobID); ok {
+				best = detection
+				scontrolFallbacks++
+			}
+		}
+		agg.program = programOrOther(best.program)
+		agg.source = sourceOrUnknown(best.source)
 		if agg.user == "" {
 			agg.user = "unknown"
 		}
@@ -140,11 +200,16 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		key := agg.program + "\xff" + agg.user + "\xff" + agg.state
 		programJobs[key]++
 		programProcs[key] += agg.processes
+		sourceJobs[agg.source]++
 	}
 	out = append(out,
 		metrics.Metric{Name: "slurm_program_stale_jobs", Value: float64(staleJobs)},
 		metrics.Metric{Name: "slurm_program_stale_jobs_with_processes", Value: float64(staleJobsWithProcesses)},
+		metrics.Metric{Name: "slurm_program_scontrol_fallbacks", Value: float64(scontrolFallbacks)},
 	)
+	for source, count := range sourceJobs {
+		out = append(out, metrics.Metric{Name: "slurm_program_detect_source_jobs", Labels: map[string]string{"source": source}, Value: float64(count)})
+	}
 	for key, count := range programJobs {
 		parts := strings.Split(key, "\xff")
 		labels := map[string]string{"program": parts[0], "state": parts[2]}
@@ -156,7 +221,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	if c.includeJobInfo {
 		for jobID, agg := range aggs {
-			labels := map[string]string{"job_id": jobID, "program": agg.program, "state": agg.state}
+			labels := map[string]string{"job_id": jobID, "program": agg.program, "state": agg.state, "source": agg.source}
 			if c.includeUserLabel {
 				labels["user"] = agg.user
 			}
@@ -171,37 +236,120 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	return out, nil
 }
 
-func (c *Collector) classifyPID(pid int) (string, string) {
-	candidates := []string{baseName(readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe")))}
+func (c *Collector) classifyPID(pid int) programDetection {
+	var candidates []string
+	exe := readlink(filepath.Join("/proc", strconv.Itoa(pid), "exe"))
+	candidates = append(candidates, exe, baseName(exe))
 	argv := readCmdline(pid)
 	if len(argv) > 0 {
-		candidates = append(candidates, baseName(argv[0]))
+		candidates = append(candidates, strings.Join(argv, " "))
+		for _, arg := range argv {
+			candidates = append(candidates, arg, baseName(arg))
+		}
 	}
 	if comm := readFirst(filepath.Join("/proc", strconv.Itoa(pid), "comm")); comm != "" {
 		candidates = append(candidates, baseName(comm))
 	}
-	command := ""
+	return c.classifyCandidates(candidates, "process")
+}
+
+func (c *Collector) classifyCandidates(candidates []string, source string) programDetection {
+	best := programDetection{program: "other", source: "unknown"}
 	for _, candidate := range candidates {
-		base := strings.ToLower(candidate)
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "" {
+			continue
+		}
+		baseName := baseName(candidate)
+		base := strings.ToLower(baseName)
+		full := strings.ToLower(candidate)
 		if base == "" || c.ignore[base] {
 			continue
 		}
-		if command == "" {
-			command = candidate
-		}
 		if program := c.exact[base]; program != "" {
-			return program, command
+			d := programDetection{program: program, command: baseName, source: source + ":exact", score: 100}
+			if betterDetection(d, best) {
+				best = d
+			}
+			continue
 		}
 		for _, rule := range c.regex {
-			if rule.re.MatchString(candidate) {
-				return rule.program, command
+			if rule.re.MatchString(candidate) || rule.re.MatchString(baseName) || rule.re.MatchString(full) {
+				d := programDetection{program: rule.program, command: baseName, source: source + ":regex", score: 90}
+				if betterDetection(d, best) {
+					best = d
+				}
+				break
 			}
 		}
+		if best.command == "" {
+			best = programDetection{program: "other", command: baseName, source: "unknown", score: 1}
+		}
 	}
-	if command != "" {
-		return "other", command
+	return best
+}
+
+func (c *Collector) classifyJobDetail(ctx context.Context, jobID string) (programDetection, bool) {
+	now := time.Now()
+	c.jobDetailMu.Lock()
+	if cached, ok := c.jobDetailCache[jobID]; ok && cached.expiresAt.After(now) {
+		c.jobDetailMu.Unlock()
+		return cached.detection, cached.ok
 	}
-	return "other", ""
+	c.jobDetailMu.Unlock()
+
+	raw, err := collector.RunCommand(ctx, c.scontrol, "show", "job", "-d", jobID)
+	if err != nil {
+		c.cacheJobDetail(jobID, programDetection{}, now.Add(c.scontrolRetryTTL), false)
+		return programDetection{}, false
+	}
+	fields := parseKV(strings.Join(strings.Fields(raw), " "))
+	candidates := []string{
+		fields["Command"],
+		baseName(fields["Command"]),
+		fields["WorkDir"],
+		fields["JobName"],
+		fields["StdOut"],
+		fields["StdErr"],
+	}
+	detection := c.classifyCandidates(candidates, "scontrol")
+	ok := detection.program != "" && detection.program != "other"
+	ttl := c.scontrolCacheTTL
+	if !ok {
+		ttl = c.scontrolRetryTTL
+	}
+	c.cacheJobDetail(jobID, detection, now.Add(ttl), ok)
+	return detection, ok
+}
+
+func (c *Collector) cacheJobDetail(jobID string, detection programDetection, expiresAt time.Time, ok bool) {
+	c.jobDetailMu.Lock()
+	defer c.jobDetailMu.Unlock()
+	c.jobDetailCache[jobID] = jobDetailCacheEntry{detection: detection, expiresAt: expiresAt, ok: ok}
+}
+
+func betterDetection(candidate, current programDetection) bool {
+	if candidate.program == "" {
+		return false
+	}
+	if current.program == "" {
+		return true
+	}
+	if candidate.program != "other" && current.program == "other" {
+		return true
+	}
+	return candidate.score > current.score
+}
+
+func parseKV(raw string) map[string]string {
+	out := map[string]string{}
+	for _, field := range strings.Fields(raw) {
+		parts := strings.SplitN(field, "=", 2)
+		if len(parts) == 2 {
+			out[parts[0]] = parts[1]
+		}
+	}
+	return out
 }
 
 func (c *Collector) squeueJobs(ctx context.Context) map[string]jobInfo {
@@ -433,4 +581,11 @@ func userOrUnknown(user string) string {
 		return "unknown"
 	}
 	return user
+}
+
+func sourceOrUnknown(source string) string {
+	if source == "" {
+		return "unknown"
+	}
+	return source
 }

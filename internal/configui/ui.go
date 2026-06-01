@@ -885,12 +885,16 @@ func (ui *UI) editSlurmProgram() {
 		fmt.Println("4. include_process_info:", c.IncludeProcessInfo)
 		fmt.Println("5. max_processes_per_job:", c.MaxProcessesPerJob)
 		fmt.Println("6. squeue:", c.Squeue)
-		fmt.Println("7. node_name:", c.NodeName)
-		fmt.Println("8. states")
-		fmt.Println("9. cgroup")
-		fmt.Println("10. rules.ignore_bases")
-		fmt.Println("11. rules.exact")
-		fmt.Println("12. rules.regex")
+		fmt.Println("7. scontrol:", c.Scontrol)
+		fmt.Println("8. node_name:", c.NodeName)
+		fmt.Println("9. scontrol_fallback:", c.ScontrolFallback)
+		fmt.Println("10. scontrol_cache_ttl:", c.ScontrolCacheTTL.Duration)
+		fmt.Println("11. scontrol_retry_ttl:", c.ScontrolRetryTTL.Duration)
+		fmt.Println("12. states")
+		fmt.Println("13. cgroup")
+		fmt.Println("14. rules.ignore_bases")
+		fmt.Println("15. rules.exact")
+		fmt.Println("16. rules.regex")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -911,17 +915,29 @@ func (ui *UI) editSlurmProgram() {
 			c.Squeue = ui.promptDefault("squeue", c.Squeue)
 			ui.dirty = true
 		case "7":
-			c.NodeName = ui.promptDefault("node_name", c.NodeName)
+			c.Scontrol = ui.promptDefault("scontrol", c.Scontrol)
 			ui.dirty = true
 		case "8":
-			ui.editStringList("states", &c.States)
+			c.NodeName = ui.promptDefault("node_name", c.NodeName)
+			ui.dirty = true
 		case "9":
-			ui.editSlurmProgramCgroup()
+			c.ScontrolFallback = ui.promptBool("scontrol_fallback", c.ScontrolFallback)
+			ui.dirty = true
 		case "10":
-			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+			c.ScontrolCacheTTL.Duration = ui.promptDuration("scontrol_cache_ttl", c.ScontrolCacheTTL.Duration)
+			ui.dirty = true
 		case "11":
-			ui.editStringMap("rules.exact", &c.Rules.Exact)
+			c.ScontrolRetryTTL.Duration = ui.promptDuration("scontrol_retry_ttl", c.ScontrolRetryTTL.Duration)
+			ui.dirty = true
 		case "12":
+			ui.editStringList("states", &c.States)
+		case "13":
+			ui.editSlurmProgramCgroup()
+		case "14":
+			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+		case "15":
+			ui.editStringMap("rules.exact", &c.Rules.Exact)
+		case "16":
 			ui.editSlurmProgramRegexRules()
 		case "b":
 			return

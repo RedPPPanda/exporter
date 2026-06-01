@@ -1394,7 +1394,11 @@ slurm_program:
   include_process_info: false
   max_processes_per_job: 20
   squeue: "squeue"
+  scontrol: "scontrol"
   node_name: ""
+  scontrol_fallback: true
+  scontrol_cache_ttl: 24h
+  scontrol_retry_ttl: 1m
   states:
     - RUNNING
     - COMPLETING
@@ -1445,8 +1449,9 @@ squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 - 优先从 Slurm cgroup 的 `cgroup.procs/tasks` 定位 job -> pid。
 - cgroup 无结果时，回退扫描 `/proc/<pid>/environ` 中的 `SLURM_JOB_ID`。
 - 对每个 PID 读取 `/proc/<pid>/exe`、`cmdline`、`comm`。
-- 跳过 `ignore_bases` 中的包装进程。
-- 先按 `rules.exact` 精确映射，再按 `rules.regex` 正则映射。
+- 跳过 `ignore_bases` 中的包装进程，并检查 `cmdline` 里的所有参数，识别 `mpirun vasp_std`、`python xxx.py` 这类多层启动。
+- 先按 `rules.exact` 精确映射，再按 `rules.regex` 正则映射；同一个 job 会选择得分最高的真实程序，而不是随机取第一个 PID。
+- 如果仍识别为 `other`，且 `scontrol_fallback` 开启，会对该 job 执行一次 `scontrol show job -d <job_id>`，从 `Command/WorkDir/JobName/StdOut/StdErr` 辅助识别并缓存。
 - 解释器类作业默认归为 `python/r/java/matlab`，不把脚本名放入 `program` 标签。
 
 采集内容：
@@ -1458,6 +1463,8 @@ node_ext_slurm_program_job_info{job_id="12345",program="vasp",user="alice",state
 node_ext_slurm_program_job_processes{job_id="12345",program="vasp",user="alice",state="running"}
 node_ext_slurm_program_jobs_discovered
 node_ext_slurm_program_jobs_running_discovered
+node_ext_slurm_program_detect_source_jobs{source="process:exact"}
+node_ext_slurm_program_scontrol_fallbacks
 node_ext_slurm_program_stale_jobs
 node_ext_slurm_program_stale_jobs_with_processes
 ```
@@ -1472,7 +1479,8 @@ node_ext_slurm_program_process_info{job_id="12345",pid="2345",program="vasp",com
 
 - `include_process_info` 默认关闭，避免 pid/command 标签带来高基数。
 - `rules.exact`、`rules.regex`、`rules.ignore_bases` 都可以在 YAML 或 `--config-ui` 中扩展，适配本集群软件栈。
-- 当前版本不扫提交脚本、不查 `scontrol show job`，后续可以作为可选 fallback 加入。
+- `scontrol_fallback` 只在进程侧无法识别真实程序时触发，并按 `scontrol_cache_ttl` 缓存；失败按 `scontrol_retry_ttl` 重试，避免每轮重复访问 Slurm。
+- 当前版本不读取提交脚本内容，避免在共享文件系统上放大 IO；如果脚本名或路径包含程序名，可以通过 `rules.regex` 匹配 `Command/WorkDir`。
 - 残留任务进程可用它和 cluster 侧 Slurm 状态组合判断：
 
 ```promql
