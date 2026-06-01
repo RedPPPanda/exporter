@@ -1568,6 +1568,20 @@ cluster_ext_slurm_node_gpus_total{node="gnode01"}
 cluster_ext_slurm_node_gpus_allocated{node="gnode01"}
 ```
 
+新增 job-node 指标说明：
+
+| 指标 | 作用 |
+| --- | --- |
+| `cluster_ext_slurm_job_node_info` | 标记 job 分配到了哪个节点，值固定为 1。 |
+| `cluster_ext_slurm_job_node_cpus_allocated` | job 在该节点分配的 CPU core 数。 |
+| `cluster_ext_slurm_job_node_memory_allocated_bytes` | job 在该节点分配的内存，单位 bytes。 |
+| `cluster_ext_slurm_job_node_gres_info` | job 在该节点的 GRES 信息，例如 `gpu:4`。 |
+| `cluster_ext_slurm_job_node_allocation_estimated` | 值为 1 表示节点级分配由 `NodeList/NumCPUs` 估算得出。 |
+| `cluster_ext_slurm_job_node_jobs_discovered` | 本轮从 `squeue` 发现的 running/completing job 数。 |
+| `cluster_ext_slurm_job_node_cache_entries` | exporter 当前 job-node 缓存条目数。 |
+| `cluster_ext_slurm_job_node_cache_hits` | 本轮命中缓存的 job 数，命中后不重复查 `scontrol`。 |
+| `cluster_ext_slurm_job_node_query_failures` | 本轮 `scontrol show job -d` 查询或解析失败的 job 数。 |
+
 说明：
 
 - 该 collector 应只运行少量实例，避免每个计算节点都访问 Slurm controller。
