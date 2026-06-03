@@ -208,7 +208,7 @@ cluster_ext_slurm_job_state{state="running"} == 1
 | collector | 默认状态 | 默认采集间隔 | 默认 timeout | 默认 group | 监控内容 | 建议 Prometheus 抓取 |
 | --- | --- | ---: | ---: | --- | --- | --- |
 | `slurm_global` | 启用 | `1m` | `15s` | `cluster` | Slurm 全局 job/node 状态、用户、partition、资源申请 | `1m-5m` |
-| `slurm_acct` | 启用 | `5m` | `30s` | `cluster` | Slurm accounting 中 OOM/失败/取消任务 | `5m-15m` |
+| `slurm_acct` | 启用 | `5m` | `30s` | `cluster` | Slurm accounting 中完成/失败/取消/超时/OOM 等终态任务 | `5m-15m` |
 | `gpfs_api` | 默认关闭 | `30s` | `20s` | `cluster` | GPFS perfmon IO、fileset、RG、pdisk、quota 等 API 数据 | perfmon `30s-60s`；quota `12h-24h`；pdisk `5m-10m` |
 | `services` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 systemd 服务状态 | `1m-5m` |
 | `textfile` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 textfile 指标 | `1m-5m` |
@@ -1511,6 +1511,7 @@ slurm_global:
   include_job_detail_paths: false
   job_detail_cache_ttl: 720h
   job_detail_failed_retry_ttl: 5m
+  job_detail_cache_path: /var/lib/cluster-metrics-exporter/slurm_job_detail_cache.json
   job_detail_path_labels:
     - command
     - workdir
@@ -1536,6 +1537,7 @@ slurm_global:
 - `include_job_detail_paths`：是否输出 job 的提交脚本、工作目录、stdout/stderr 路径。默认关闭，避免路径 label 增加基数或暴露敏感目录。
 - `job_detail_cache_ttl`：成功解析 job detail 后的缓存时间，默认 `720h`（30 天）。同一个 job_id 通常只查询一次。
 - `job_detail_failed_retry_ttl`：job detail 查询失败后的重试间隔，默认 `5m`。
+- `job_detail_cache_path`：job detail 缓存落盘路径。老配置缺少该字段时会自动使用默认路径；设置为 `"-"` 可禁用落盘。
 - `job_detail_path_labels`：允许输出到 `cluster_ext_slurm_job_detail_info` 的路径标签，可选 `command/workdir/stdout/stderr`。
 - `states`：要从 `squeue` 查询的 job 状态列表，默认只查常用活动状态，避免把历史完成作业拉进 exporter。
 
@@ -1615,12 +1617,12 @@ cluster_ext_slurm_node_gpus_allocated{node="gnode01"}
 说明：
 
 - 该 collector 应只运行少量实例，避免每个计算节点都访问 Slurm controller。
-- 默认不查 `sacct`，避免 accounting 查询放大；历史成本、完成作业统计后续可以独立做低频 collector。
+- `job_detail_cache_path` 只持久化已解析出的静态 detail label，不持久化临时失败缓存；查询失败仍按 `job_detail_failed_retry_ttl` 内存重试。
 - 残留任务进程判断建议用节点侧 `node_ext_slurm_job_processes` 和集群侧 `cluster_ext_slurm_job_state{state="running"}` 在 Prometheus 里组合。
 
 ## slurm_acct collector
 
-该 collector 由 `cluster-metrics-exporter` 使用，默认在 `configs/cluster.yaml` 中启用；节点侧配置中默认关闭。它用于低频查询 Slurm accounting 里的 OOM 作业。
+该 collector 由 `cluster-metrics-exporter` 使用，默认在 `configs/cluster.yaml` 中启用；节点侧配置中默认关闭。它用于低频查询 Slurm accounting 里的终态作业，并兼容输出 OOM 指标。
 
 配置：
 
@@ -1632,16 +1634,20 @@ slurm_acct:
   sacct: "sacct"
   since: "24h"
   include_states:
-    - OUT_OF_MEMORY
-    - OOM
+    - COMPLETED
     - FAILED
     - CANCELLED
+    - TIMEOUT
+    - OUT_OF_MEMORY
+    - OOM
+  terminal_cache_ttl: 720h
+  terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
 ```
 
 执行命令：
 
 ```bash
-sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsable2 --noheader --delimiter=<US>
+sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
 ```
 
 如果现场 `sacct` 不支持 `--delimiter`，collector 会回退到 `--parsable2` 默认 `|` 分隔，并通过字段数和状态校验跳过异常行。
@@ -1651,6 +1657,13 @@ sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList --parsab
 ```text
 cluster_ext_slurm_oom_jobs_total
 cluster_ext_slurm_oom_job_info{job_id="12345",job_name="train",user="alice",state="out_of_memory",exit_code="0:125",nodes="gnode01"}
+cluster_ext_slurm_acct_job_info{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_submit_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_start_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_end_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_elapsed_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_alloc_cpus{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_terminal_cache_entries
 cluster_ext_slurm_acct_query_window_seconds
 cluster_ext_slurm_acct_parse_bad_rows_total
 ```
@@ -1658,7 +1671,9 @@ cluster_ext_slurm_acct_parse_bad_rows_total
 说明：
 
 - `since` 支持 Go duration，例如 `24h`；也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
-- OOM 判定目前看 `State` 包含 `OOM/OUT_OF_MEMORY`，或 `ExitCode` 以 `137:` 开头。
+- `include_states` 控制哪些终态作业写入缓存；同一个 job_id 写入缓存后，在 `terminal_cache_ttl` 内不会重复从 `sacct` 展开。
+- `terminal_cache_path` 是终态作业缓存落盘路径。老配置缺少该字段时会自动使用默认路径；设置为 `"-"` 可禁用落盘。
+- OOM 兼容指标仍保留，判定目前看 `State` 包含 `OOM/OUT_OF_MEMORY`，或 `ExitCode` 以 `137:` 开头。
 - 该 collector 不应部署在每个计算节点。
 
 ## users collector

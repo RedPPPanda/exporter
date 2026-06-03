@@ -443,6 +443,7 @@ collectors:
         include_job_detail_paths: false
         job_detail_cache_ttl: 720h0m0s
         job_detail_failed_retry_ttl: 5m0s
+        job_detail_cache_path: /var/lib/cluster-metrics-exporter/slurm_job_detail_cache.json
         job_detail_path_labels:
             - command
             - workdir
@@ -460,10 +461,14 @@ collectors:
         sacct: sacct
         since: 24h
         include_states:
+            - COMPLETED
             - OUT_OF_MEMORY
             - OOM
             - FAILED
             - CANCELLED
+            - TIMEOUT
+        terminal_cache_ttl: 720h0m0s
+        terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
     gpfs_api:
         enabled: false
         interval: 30s

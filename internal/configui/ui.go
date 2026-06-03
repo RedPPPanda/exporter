@@ -1033,8 +1033,9 @@ func (ui *UI) editSlurmGlobal() {
 		fmt.Println("10. include_job_detail_paths:", c.IncludeJobDetailPaths)
 		fmt.Println("11. job_detail_cache_ttl:", c.JobDetailCacheTTL.Duration)
 		fmt.Println("12. job_detail_failed_retry_ttl:", c.JobDetailFailedRetryTTL.Duration)
-		fmt.Println("13. job_detail_path_labels")
-		fmt.Println("14. states")
+		fmt.Println("13. job_detail_cache_path:", c.JobDetailCachePath)
+		fmt.Println("14. job_detail_path_labels")
+		fmt.Println("15. states")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1073,8 +1074,11 @@ func (ui *UI) editSlurmGlobal() {
 			c.JobDetailFailedRetryTTL.Duration = ui.promptDuration("job_detail_failed_retry_ttl", c.JobDetailFailedRetryTTL.Duration)
 			ui.dirty = true
 		case "13":
-			ui.editStringList("job_detail_path_labels", &c.JobDetailPathLabels)
+			c.JobDetailCachePath = ui.promptDefault("job_detail_cache_path", c.JobDetailCachePath)
+			ui.dirty = true
 		case "14":
+			ui.editStringList("job_detail_path_labels", &c.JobDetailPathLabels)
+		case "15":
 			ui.editStringList("states", &c.States)
 		case "b":
 			return
@@ -1091,6 +1095,8 @@ func (ui *UI) editSlurmAcct() {
 		fmt.Println("2. sacct:", c.Sacct)
 		fmt.Println("3. since:", c.Since)
 		fmt.Println("4. include_states")
+		fmt.Println("5. terminal_cache_ttl:", c.TerminalCacheTTL.Duration)
+		fmt.Println("6. terminal_cache_path:", c.TerminalCachePath)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1103,6 +1109,12 @@ func (ui *UI) editSlurmAcct() {
 			ui.dirty = true
 		case "4":
 			ui.editStringList("include_states", &c.IncludeStates)
+		case "5":
+			c.TerminalCacheTTL.Duration = ui.promptDuration("terminal_cache_ttl", c.TerminalCacheTTL.Duration)
+			ui.dirty = true
+		case "6":
+			c.TerminalCachePath = ui.promptDefault("terminal_cache_path", c.TerminalCachePath)
+			ui.dirty = true
 		case "b":
 			return
 		}

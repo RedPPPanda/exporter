@@ -2,6 +2,8 @@ package slurmglobal
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,7 @@ type Collector struct {
 	includeJobDetailPaths   bool
 	jobDetailCacheTTL       time.Duration
 	jobDetailFailedRetryTTL time.Duration
+	jobDetailCachePath      string
 	jobDetailPathLabels     []string
 	states                  []string
 	jobNodeMu               sync.Mutex
@@ -46,6 +49,11 @@ type jobDetailCacheEntry struct {
 	metrics   []metrics.Metric
 	expiresAt time.Time
 	ok        bool
+}
+
+type persistedJobDetailEntry struct {
+	Labels    map[string]string `json:"labels"`
+	ExpiresAt int64             `json:"expires_at"`
 }
 
 type jobRawCacheEntry struct {
@@ -83,10 +91,16 @@ func New(cfg config.SlurmGlobalConfig) *Collector {
 	if cfg.JobDetailFailedRetryTTL.Duration <= 0 {
 		cfg.JobDetailFailedRetryTTL.Duration = 5 * time.Minute
 	}
+	if cfg.JobDetailCachePath == "" {
+		cfg.JobDetailCachePath = "/var/lib/cluster-metrics-exporter/slurm_job_detail_cache.json"
+	}
+	if cfg.JobDetailCachePath == "-" {
+		cfg.JobDetailCachePath = ""
+	}
 	if len(cfg.JobDetailPathLabels) == 0 {
 		cfg.JobDetailPathLabels = []string{"command", "workdir", "stdout", "stderr"}
 	}
-	return &Collector{
+	c := &Collector{
 		scontrol:                cfg.Scontrol,
 		squeue:                  cfg.Squeue,
 		includeJobs:             cfg.IncludeJobs,
@@ -98,12 +112,15 @@ func New(cfg config.SlurmGlobalConfig) *Collector {
 		includeJobDetailPaths:   cfg.IncludeJobDetailPaths,
 		jobDetailCacheTTL:       cfg.JobDetailCacheTTL.Duration,
 		jobDetailFailedRetryTTL: cfg.JobDetailFailedRetryTTL.Duration,
+		jobDetailCachePath:      cfg.JobDetailCachePath,
 		jobDetailPathLabels:     cfg.JobDetailPathLabels,
 		states:                  cfg.States,
 		jobNodeCache:            map[string]jobNodeCacheEntry{},
 		jobDetailCache:          map[string]jobDetailCacheEntry{},
 		jobRawCache:             map[string]jobRawCacheEntry{},
 	}
+	c.loadJobDetailCache()
+	return c
 }
 
 func (c *Collector) Name() string { return "slurm_global" }
@@ -405,9 +422,11 @@ func (c *Collector) collectJobDetails(ctx context.Context) ([]metrics.Metric, er
 	var out []metrics.Metric
 	cacheHits := 0
 	failures := 0
+	dirty := false
 	for jobID, cached := range c.jobDetailCache {
 		if !cached.expiresAt.After(now) {
 			delete(c.jobDetailCache, jobID)
+			dirty = true
 		}
 	}
 	for _, job := range jobs {
@@ -422,16 +441,22 @@ func (c *Collector) collectJobDetails(ctx context.Context) ([]metrics.Metric, er
 		if !ok {
 			failures++
 			c.jobDetailCache[job.id] = jobDetailCacheEntry{expiresAt: now.Add(c.jobDetailFailedRetryTTL)}
+			dirty = true
 			continue
 		}
 		metricsForJob := c.parseJobDetailInfo(raw, job)
 		if len(metricsForJob) == 0 {
 			failures++
 			c.jobDetailCache[job.id] = jobDetailCacheEntry{expiresAt: now.Add(c.jobDetailFailedRetryTTL)}
+			dirty = true
 			continue
 		}
 		c.jobDetailCache[job.id] = jobDetailCacheEntry{metrics: metricsForJob, expiresAt: now.Add(c.jobDetailCacheTTL), ok: true}
+		dirty = true
 		out = append(out, metricsForJob...)
+	}
+	if dirty {
+		c.saveJobDetailCacheLocked()
 	}
 	out = append(out,
 		metrics.Metric{Name: "slurm_job_detail_jobs_discovered", Value: float64(len(jobs))},
@@ -440,6 +465,51 @@ func (c *Collector) collectJobDetails(ctx context.Context) ([]metrics.Metric, er
 		metrics.Metric{Name: "slurm_job_detail_query_failures", Value: float64(failures)},
 	)
 	return out, nil
+}
+
+func (c *Collector) loadJobDetailCache() {
+	if c.jobDetailCachePath == "" {
+		return
+	}
+	body, err := os.ReadFile(c.jobDetailCachePath)
+	if err != nil {
+		return
+	}
+	var parsed map[string]persistedJobDetailEntry
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return
+	}
+	now := time.Now()
+	for jobID, entry := range parsed {
+		expiresAt := time.Unix(entry.ExpiresAt, 0)
+		if !expiresAt.After(now) || len(entry.Labels) == 0 {
+			continue
+		}
+		c.jobDetailCache[jobID] = jobDetailCacheEntry{
+			metrics:   []metrics.Metric{{Name: "slurm_job_detail_info", Labels: entry.Labels, Value: 1}},
+			expiresAt: expiresAt,
+			ok:        true,
+		}
+	}
+}
+
+func (c *Collector) saveJobDetailCacheLocked() {
+	if c.jobDetailCachePath == "" {
+		return
+	}
+	snapshot := map[string]persistedJobDetailEntry{}
+	now := time.Now()
+	for jobID, entry := range c.jobDetailCache {
+		if !entry.ok || !entry.expiresAt.After(now) || len(entry.metrics) == 0 {
+			continue
+		}
+		labels := map[string]string{}
+		for key, value := range entry.metrics[0].Labels {
+			labels[key] = value
+		}
+		snapshot[jobID] = persistedJobDetailEntry{Labels: labels, ExpiresAt: entry.expiresAt.Unix()}
+	}
+	collector.WriteJSONAtomic(c.jobDetailCachePath, snapshot)
 }
 
 func (c *Collector) getJobDetailRaw(ctx context.Context, jobID string, successTTL, failureTTL time.Duration) (string, bool) {

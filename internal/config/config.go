@@ -297,15 +297,18 @@ type SlurmGlobalConfig struct {
 	IncludeJobDetailPaths   bool     `yaml:"include_job_detail_paths"`
 	JobDetailCacheTTL       Duration `yaml:"job_detail_cache_ttl"`
 	JobDetailFailedRetryTTL Duration `yaml:"job_detail_failed_retry_ttl"`
+	JobDetailCachePath      string   `yaml:"job_detail_cache_path"`
 	JobDetailPathLabels     []string `yaml:"job_detail_path_labels"`
 	States                  []string `yaml:"states"`
 }
 
 type SlurmAcctConfig struct {
-	CollectorConfig `yaml:",inline"`
-	Sacct           string   `yaml:"sacct"`
-	Since           string   `yaml:"since"`
-	IncludeStates   []string `yaml:"include_states"`
+	CollectorConfig   `yaml:",inline"`
+	Sacct             string   `yaml:"sacct"`
+	Since             string   `yaml:"since"`
+	IncludeStates     []string `yaml:"include_states"`
+	TerminalCacheTTL  Duration `yaml:"terminal_cache_ttl"`
+	TerminalCachePath string   `yaml:"terminal_cache_path"`
 }
 
 type GPFSAPIConfig struct {
@@ -495,14 +498,17 @@ func Default() Config {
 				IncludeJobDetailPaths:   false,
 				JobDetailCacheTTL:       Duration{30 * 24 * time.Hour},
 				JobDetailFailedRetryTTL: Duration{5 * time.Minute},
+				JobDetailCachePath:      "/var/lib/cluster-metrics-exporter/slurm_job_detail_cache.json",
 				JobDetailPathLabels:     []string{"command", "workdir", "stdout", "stderr"},
 				States:                  []string{"RUNNING", "PENDING", "COMPLETING", "CONFIGURING"},
 			},
 			SlurmAcct: SlurmAcctConfig{
-				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{30 * time.Second}},
-				Sacct:           "sacct",
-				Since:           "24h",
-				IncludeStates:   []string{"OUT_OF_MEMORY", "OOM", "FAILED", "CANCELLED"},
+				CollectorConfig:   CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{30 * time.Second}},
+				Sacct:             "sacct",
+				Since:             "24h",
+				IncludeStates:     []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "OOM"},
+				TerminalCacheTTL:  Duration{30 * 24 * time.Hour},
+				TerminalCachePath: "/var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json",
 			},
 			GPFSAPI: GPFSAPIConfig{
 				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{20 * time.Second}},

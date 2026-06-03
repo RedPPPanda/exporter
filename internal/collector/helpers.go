@@ -4,7 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"sync"
@@ -76,6 +79,25 @@ func RunCommand(ctx context.Context, name string, args ...string) (string, error
 	result := out.String()
 	TraceExternalCall(ctx, name, args, time.Since(start), result, err)
 	return result, err
+}
+
+func WriteJSONAtomic(path string, value any) {
+	if path == "" {
+		return
+	}
+	dir := filepath.Dir(path)
+	if dir != "." && dir != "" {
+		_ = os.MkdirAll(dir, 0755)
+	}
+	body, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, body, 0600); err != nil {
+		return
+	}
+	_ = os.Rename(tmp, path)
 }
 
 func FieldsByLine(data string) [][]string {
