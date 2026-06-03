@@ -506,7 +506,7 @@ func Default() Config {
 				CollectorConfig:   CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{30 * time.Second}},
 				Sacct:             "sacct",
 				Since:             "24h",
-				IncludeStates:     []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "OOM"},
+				IncludeStates:     []string{"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "TIMEOUT", "LAUNCH_FAILED", "RECONFIG_FAIL", "REVOKED", "SPECIAL_EXIT", "OOM"},
 				TerminalCacheTTL:  Duration{30 * 24 * time.Hour},
 				TerminalCachePath: "/var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json",
 			},

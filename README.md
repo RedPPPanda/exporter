@@ -1634,11 +1634,19 @@ slurm_acct:
   sacct: "sacct"
   since: "24h"
   include_states:
-    - COMPLETED
-    - FAILED
+    - BOOT_FAIL
     - CANCELLED
-    - TIMEOUT
+    - COMPLETED
+    - DEADLINE
+    - FAILED
+    - NODE_FAIL
     - OUT_OF_MEMORY
+    - PREEMPTED
+    - TIMEOUT
+    - LAUNCH_FAILED
+    - RECONFIG_FAIL
+    - REVOKED
+    - SPECIAL_EXIT
     - OOM
   terminal_cache_ttl: 720h
   terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
@@ -1672,6 +1680,8 @@ cluster_ext_slurm_acct_parse_bad_rows_total
 
 - `since` 支持 Go duration，例如 `24h`；也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
 - `include_states` 控制哪些终态作业写入缓存；同一个 job_id 写入缓存后，在 `terminal_cache_ttl` 内不会重复从 `sacct` 展开。
+- Slurm 官方终态 base state 包括 `BOOT_FAIL/CANCELLED/COMPLETED/DEADLINE/FAILED/NODE_FAIL/OUT_OF_MEMORY/PREEMPTED/TIMEOUT`。`PENDING/RUNNING/SUSPENDED` 不是终态。
+- 由于 `sacct/squeue` 有时会把 flag 作为 state 展示，默认还兼容缓存 `LAUNCH_FAILED/RECONFIG_FAIL/REVOKED/SPECIAL_EXIT`，以及现场常见的 `OOM` 简写。
 - `terminal_cache_path` 是终态作业缓存落盘路径。老配置缺少该字段时会自动使用默认路径；设置为 `"-"` 可禁用落盘。
 - OOM 兼容指标仍保留，判定目前看 `State` 包含 `OOM/OUT_OF_MEMORY`，或 `ExitCode` 以 `137:` 开头。
 - 该 collector 不应部署在每个计算节点。

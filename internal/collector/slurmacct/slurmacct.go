@@ -44,7 +44,7 @@ func New(cfg config.SlurmAcctConfig) *Collector {
 		cfg.Since = "24h"
 	}
 	if len(cfg.IncludeStates) == 0 {
-		cfg.IncludeStates = []string{"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY", "OOM"}
+		cfg.IncludeStates = []string{"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "TIMEOUT", "LAUNCH_FAILED", "RECONFIG_FAIL", "REVOKED", "SPECIAL_EXIT", "OOM"}
 	}
 	if cfg.TerminalCacheTTL.Duration <= 0 {
 		cfg.TerminalCacheTTL.Duration = 30 * 24 * time.Hour
@@ -181,7 +181,7 @@ func normalizeAcctState(raw string) string {
 
 func isTerminalState(state string) bool {
 	switch normalizeAcctState(state) {
-	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "REVOKED", "SPECIAL_EXIT", "TIMEOUT":
+	case "BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "TIMEOUT", "LAUNCH_FAILED", "RECONFIG_FAIL", "REVOKED", "SPECIAL_EXIT", "OOM":
 		return true
 	default:
 		return false

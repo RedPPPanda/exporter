@@ -440,12 +440,20 @@ collectors:
         sacct: sacct
         since: 24h
         include_states:
-            - COMPLETED
-            - OUT_OF_MEMORY
-            - OOM
-            - FAILED
+            - BOOT_FAIL
             - CANCELLED
+            - COMPLETED
+            - DEADLINE
+            - FAILED
+            - NODE_FAIL
+            - OUT_OF_MEMORY
+            - PREEMPTED
             - TIMEOUT
+            - LAUNCH_FAILED
+            - RECONFIG_FAIL
+            - REVOKED
+            - SPECIAL_EXIT
+            - OOM
         terminal_cache_ttl: 720h0m0s
         terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
     gpfs_api:

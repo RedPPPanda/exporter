@@ -56,11 +56,16 @@ var validStates = map[string]struct{}{
 	"CONFIGURING":   {},
 	"COMPLETING":    {},
 	"DEADLINE":      {},
+	"EXPEDITING":    {},
 	"FAILED":        {},
+	"LAUNCH_FAILED": {},
 	"NODE_FAIL":     {},
+	"OOM":           {},
 	"OUT_OF_MEMORY": {},
 	"PENDING":       {},
+	"POWER_UP_NODE": {},
 	"PREEMPTED":     {},
+	"RECONFIG_FAIL": {},
 	"REQUEUE_FED":   {},
 	"REQUEUE_HOLD":  {},
 	"REQUEUED":      {},
@@ -74,6 +79,7 @@ var validStates = map[string]struct{}{
 	"STOPPED":       {},
 	"SUSPENDED":     {},
 	"TIMEOUT":       {},
+	"UPDATE_DB":     {},
 }
 
 func ParseGPUCount(raw string) float64 {
