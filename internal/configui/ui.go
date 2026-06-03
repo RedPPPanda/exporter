@@ -1030,7 +1030,11 @@ func (ui *UI) editSlurmGlobal() {
 		fmt.Println("7. job_node_cache_ttl:", c.JobNodeCacheTTL.Duration)
 		fmt.Println("8. job_node_failed_retry_ttl:", c.JobNodeFailedRetryTTL.Duration)
 		fmt.Println("9. job_node_retain_ttl:", c.JobNodeRetainTTL.Duration)
-		fmt.Println("10. states")
+		fmt.Println("10. include_job_detail_paths:", c.IncludeJobDetailPaths)
+		fmt.Println("11. job_detail_cache_ttl:", c.JobDetailCacheTTL.Duration)
+		fmt.Println("12. job_detail_failed_retry_ttl:", c.JobDetailFailedRetryTTL.Duration)
+		fmt.Println("13. job_detail_path_labels")
+		fmt.Println("14. states")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1060,6 +1064,17 @@ func (ui *UI) editSlurmGlobal() {
 			c.JobNodeRetainTTL.Duration = ui.promptDuration("job_node_retain_ttl", c.JobNodeRetainTTL.Duration)
 			ui.dirty = true
 		case "10":
+			c.IncludeJobDetailPaths = ui.promptBool("include_job_detail_paths", c.IncludeJobDetailPaths)
+			ui.dirty = true
+		case "11":
+			c.JobDetailCacheTTL.Duration = ui.promptDuration("job_detail_cache_ttl", c.JobDetailCacheTTL.Duration)
+			ui.dirty = true
+		case "12":
+			c.JobDetailFailedRetryTTL.Duration = ui.promptDuration("job_detail_failed_retry_ttl", c.JobDetailFailedRetryTTL.Duration)
+			ui.dirty = true
+		case "13":
+			ui.editStringList("job_detail_path_labels", &c.JobDetailPathLabels)
+		case "14":
 			ui.editStringList("states", &c.States)
 		case "b":
 			return

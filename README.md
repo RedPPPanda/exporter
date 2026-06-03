@@ -1508,6 +1508,14 @@ slurm_global:
   job_node_cache_ttl: 24h
   job_node_failed_retry_ttl: 1m
   job_node_retain_ttl: 10m
+  include_job_detail_paths: false
+  job_detail_cache_ttl: 720h
+  job_detail_failed_retry_ttl: 5m
+  job_detail_path_labels:
+    - command
+    - workdir
+    - stdout
+    - stderr
   states:
     - RUNNING
     - PENDING
@@ -1525,6 +1533,10 @@ slurm_global:
 - `job_node_cache_ttl`：成功解析后的 job-node 分配缓存时间，默认 `24h`。通常作业开始运行后的节点分配不会变化，所以不需要每轮重复查询。
 - `job_node_failed_retry_ttl`：某个 job-node 分配详情查询失败后的重试间隔，默认 `1m`。
 - `job_node_retain_ttl`：作业从 `squeue` 消失后，已缓存指标继续保留的时间，默认 `10m`，用于避免 Prometheus 短暂空洞。
+- `include_job_detail_paths`：是否输出 job 的提交脚本、工作目录、stdout/stderr 路径。默认关闭，避免路径 label 增加基数或暴露敏感目录。
+- `job_detail_cache_ttl`：成功解析 job detail 后的缓存时间，默认 `720h`（30 天）。同一个 job_id 通常只查询一次。
+- `job_detail_failed_retry_ttl`：job detail 查询失败后的重试间隔，默认 `5m`。
+- `job_detail_path_labels`：允许输出到 `cluster_ext_slurm_job_detail_info` 的路径标签，可选 `command/workdir/stdout/stderr`。
 - `states`：要从 `squeue` 查询的 job 状态列表，默认只查常用活动状态，避免把历史完成作业拉进 exporter。
 
 执行命令：
@@ -1563,6 +1575,11 @@ cluster_ext_slurm_job_node_jobs_discovered
 cluster_ext_slurm_job_node_cache_entries
 cluster_ext_slurm_job_node_cache_hits
 cluster_ext_slurm_job_node_query_failures
+cluster_ext_slurm_job_detail_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",command="/home/alice/run.sh",workdir="/home/alice/case1",stdout="/home/alice/slurm-12345.out",stderr="/home/alice/slurm-12345.err"}
+cluster_ext_slurm_job_detail_jobs_discovered
+cluster_ext_slurm_job_detail_cache_entries
+cluster_ext_slurm_job_detail_cache_hits
+cluster_ext_slurm_job_detail_query_failures
 cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
@@ -1589,6 +1606,11 @@ cluster_ext_slurm_node_gpus_allocated{node="gnode01"}
 | `cluster_ext_slurm_job_node_cache_entries` | exporter 当前 job-node 缓存条目数。 |
 | `cluster_ext_slurm_job_node_cache_hits` | 本轮命中缓存的 job 数，命中后不重复查 `scontrol`。 |
 | `cluster_ext_slurm_job_node_query_failures` | 本轮 `scontrol show job -d` 查询或解析失败的 job 数。 |
+| `cluster_ext_slurm_job_detail_info` | 可选输出 job 的 `Command/WorkDir/StdOut/StdErr`，值固定为 1，默认关闭。 |
+| `cluster_ext_slurm_job_detail_jobs_discovered` | 本轮发现并尝试维护 detail cache 的 job 数。 |
+| `cluster_ext_slurm_job_detail_cache_entries` | exporter 当前 job detail 缓存条目数。 |
+| `cluster_ext_slurm_job_detail_cache_hits` | 本轮命中 job detail 缓存的 job 数。 |
+| `cluster_ext_slurm_job_detail_query_failures` | 本轮 job detail 查询或解析失败的 job 数。 |
 
 说明：
 

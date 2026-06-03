@@ -14,23 +14,43 @@ import (
 )
 
 type Collector struct {
-	scontrol              string
-	squeue                string
-	includeJobs           bool
-	includeNodes          bool
-	includeJobNodes       bool
-	jobNodeCacheTTL       time.Duration
-	jobNodeFailedRetryTTL time.Duration
-	jobNodeRetainTTL      time.Duration
-	states                []string
-	jobNodeMu             sync.Mutex
-	jobNodeCache          map[string]jobNodeCacheEntry
+	scontrol                string
+	squeue                  string
+	includeJobs             bool
+	includeNodes            bool
+	includeJobNodes         bool
+	jobNodeCacheTTL         time.Duration
+	jobNodeFailedRetryTTL   time.Duration
+	jobNodeRetainTTL        time.Duration
+	includeJobDetailPaths   bool
+	jobDetailCacheTTL       time.Duration
+	jobDetailFailedRetryTTL time.Duration
+	jobDetailPathLabels     []string
+	states                  []string
+	jobNodeMu               sync.Mutex
+	jobNodeCache            map[string]jobNodeCacheEntry
+	jobDetailMu             sync.Mutex
+	jobDetailCache          map[string]jobDetailCacheEntry
+	jobRawMu                sync.Mutex
+	jobRawCache             map[string]jobRawCacheEntry
 }
 
 type jobNodeCacheEntry struct {
 	metrics   []metrics.Metric
 	expiresAt time.Time
 	retainAt  time.Time
+	ok        bool
+}
+
+type jobDetailCacheEntry struct {
+	metrics   []metrics.Metric
+	expiresAt time.Time
+	ok        bool
+}
+
+type jobRawCacheEntry struct {
+	raw       string
+	expiresAt time.Time
 	ok        bool
 }
 
@@ -57,17 +77,32 @@ func New(cfg config.SlurmGlobalConfig) *Collector {
 	if cfg.JobNodeRetainTTL.Duration <= 0 {
 		cfg.JobNodeRetainTTL.Duration = 10 * time.Minute
 	}
+	if cfg.JobDetailCacheTTL.Duration <= 0 {
+		cfg.JobDetailCacheTTL.Duration = 30 * 24 * time.Hour
+	}
+	if cfg.JobDetailFailedRetryTTL.Duration <= 0 {
+		cfg.JobDetailFailedRetryTTL.Duration = 5 * time.Minute
+	}
+	if len(cfg.JobDetailPathLabels) == 0 {
+		cfg.JobDetailPathLabels = []string{"command", "workdir", "stdout", "stderr"}
+	}
 	return &Collector{
-		scontrol:              cfg.Scontrol,
-		squeue:                cfg.Squeue,
-		includeJobs:           cfg.IncludeJobs,
-		includeNodes:          cfg.IncludeNodes,
-		includeJobNodes:       cfg.IncludeJobNodes,
-		jobNodeCacheTTL:       cfg.JobNodeCacheTTL.Duration,
-		jobNodeFailedRetryTTL: cfg.JobNodeFailedRetryTTL.Duration,
-		jobNodeRetainTTL:      cfg.JobNodeRetainTTL.Duration,
-		states:                cfg.States,
-		jobNodeCache:          map[string]jobNodeCacheEntry{},
+		scontrol:                cfg.Scontrol,
+		squeue:                  cfg.Squeue,
+		includeJobs:             cfg.IncludeJobs,
+		includeNodes:            cfg.IncludeNodes,
+		includeJobNodes:         cfg.IncludeJobNodes,
+		jobNodeCacheTTL:         cfg.JobNodeCacheTTL.Duration,
+		jobNodeFailedRetryTTL:   cfg.JobNodeFailedRetryTTL.Duration,
+		jobNodeRetainTTL:        cfg.JobNodeRetainTTL.Duration,
+		includeJobDetailPaths:   cfg.IncludeJobDetailPaths,
+		jobDetailCacheTTL:       cfg.JobDetailCacheTTL.Duration,
+		jobDetailFailedRetryTTL: cfg.JobDetailFailedRetryTTL.Duration,
+		jobDetailPathLabels:     cfg.JobDetailPathLabels,
+		states:                  cfg.States,
+		jobNodeCache:            map[string]jobNodeCacheEntry{},
+		jobDetailCache:          map[string]jobDetailCacheEntry{},
+		jobRawCache:             map[string]jobRawCacheEntry{},
 	}
 }
 
@@ -96,6 +131,16 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	}
 	if c.includeJobNodes {
 		ms, err := c.collectJobNodes(ctx)
+		if err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			out = append(out, ms...)
+		}
+	}
+	if c.includeJobDetailPaths {
+		ms, err := c.collectJobDetails(ctx)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
@@ -251,8 +296,8 @@ func (c *Collector) collectJobNodes(ctx context.Context) ([]metrics.Metric, erro
 			}
 			continue
 		}
-		raw, err := collector.RunCommand(ctx, c.scontrol, "show", "job", "-d", job.id)
-		if err != nil {
+		raw, ok := c.getJobDetailRaw(ctx, job.id, c.jobNodeCacheTTL, c.jobNodeFailedRetryTTL)
+		if !ok {
 			failures++
 			c.jobNodeCache[job.id] = jobNodeCacheEntry{expiresAt: now.Add(c.jobNodeFailedRetryTTL), retainAt: now.Add(c.jobNodeRetainTTL)}
 			continue
@@ -314,6 +359,143 @@ func (c *Collector) runningJobs(ctx context.Context) ([]jobSummary, error) {
 		})
 	}
 	return jobs, nil
+}
+
+func (c *Collector) detailJobs(ctx context.Context) ([]jobSummary, error) {
+	format := slurmparse.Format("%i", "%j", "%u", "%T", "%P")
+	raw, err := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", format)
+	if err != nil {
+		return nil, err
+	}
+	return parseJobSummaries(raw), nil
+}
+
+func parseJobSummaries(raw string) []jobSummary {
+	var jobs []jobSummary
+	seen := map[string]bool{}
+	for _, line := range strings.Split(raw, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		parts, ok := slurmparse.SplitExact(line, 5)
+		if !ok || parts[0] == "" || seen[parts[0]] {
+			continue
+		}
+		seen[parts[0]] = true
+		jobs = append(jobs, jobSummary{
+			id:        parts[0],
+			name:      parts[1],
+			user:      parts[2],
+			state:     normalizeState(parts[3]),
+			partition: parts[4],
+		})
+	}
+	return jobs
+}
+
+func (c *Collector) collectJobDetails(ctx context.Context) ([]metrics.Metric, error) {
+	jobs, err := c.detailJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.jobDetailMu.Lock()
+	defer c.jobDetailMu.Unlock()
+	now := time.Now()
+	var out []metrics.Metric
+	cacheHits := 0
+	failures := 0
+	for jobID, cached := range c.jobDetailCache {
+		if !cached.expiresAt.After(now) {
+			delete(c.jobDetailCache, jobID)
+		}
+	}
+	for _, job := range jobs {
+		if cached, ok := c.jobDetailCache[job.id]; ok && cached.expiresAt.After(now) {
+			if cached.ok {
+				cacheHits++
+				out = append(out, cached.metrics...)
+			}
+			continue
+		}
+		raw, ok := c.getJobDetailRaw(ctx, job.id, c.jobDetailCacheTTL, c.jobDetailFailedRetryTTL)
+		if !ok {
+			failures++
+			c.jobDetailCache[job.id] = jobDetailCacheEntry{expiresAt: now.Add(c.jobDetailFailedRetryTTL)}
+			continue
+		}
+		metricsForJob := c.parseJobDetailInfo(raw, job)
+		if len(metricsForJob) == 0 {
+			failures++
+			c.jobDetailCache[job.id] = jobDetailCacheEntry{expiresAt: now.Add(c.jobDetailFailedRetryTTL)}
+			continue
+		}
+		c.jobDetailCache[job.id] = jobDetailCacheEntry{metrics: metricsForJob, expiresAt: now.Add(c.jobDetailCacheTTL), ok: true}
+		out = append(out, metricsForJob...)
+	}
+	out = append(out,
+		metrics.Metric{Name: "slurm_job_detail_jobs_discovered", Value: float64(len(jobs))},
+		metrics.Metric{Name: "slurm_job_detail_cache_entries", Value: float64(len(c.jobDetailCache))},
+		metrics.Metric{Name: "slurm_job_detail_cache_hits", Value: float64(cacheHits)},
+		metrics.Metric{Name: "slurm_job_detail_query_failures", Value: float64(failures)},
+	)
+	return out, nil
+}
+
+func (c *Collector) getJobDetailRaw(ctx context.Context, jobID string, successTTL, failureTTL time.Duration) (string, bool) {
+	now := time.Now()
+	c.jobRawMu.Lock()
+	defer c.jobRawMu.Unlock()
+	for cachedJobID, cached := range c.jobRawCache {
+		if !cached.expiresAt.After(now) {
+			delete(c.jobRawCache, cachedJobID)
+		}
+	}
+	if cached, ok := c.jobRawCache[jobID]; ok && cached.expiresAt.After(now) {
+		return cached.raw, cached.ok
+	}
+	raw, err := collector.RunCommand(ctx, c.scontrol, "show", "job", "-d", jobID)
+	if err != nil {
+		c.jobRawCache[jobID] = jobRawCacheEntry{expiresAt: now.Add(failureTTL)}
+		return "", false
+	}
+	c.jobRawCache[jobID] = jobRawCacheEntry{raw: raw, expiresAt: now.Add(successTTL), ok: true}
+	return raw, true
+}
+
+func (c *Collector) parseJobDetailInfo(raw string, fallback jobSummary) []metrics.Metric {
+	fields := parseKV(strings.Join(strings.Fields(raw), " "))
+	job := jobSummary{
+		id:        firstNonEmpty(fields["JobId"], fallback.id),
+		name:      firstNonEmpty(fields["JobName"], fallback.name),
+		user:      parseUserName(firstNonEmpty(fields["UserId"], fallback.user)),
+		state:     normalizeState(firstNonEmpty(fields["JobState"], fallback.state)),
+		partition: firstNonEmpty(fields["Partition"], fallback.partition),
+	}
+	if job.id == "" {
+		return nil
+	}
+	labels := map[string]string{
+		"job_id":    job.id,
+		"job_name":  job.name,
+		"user":      job.user,
+		"account":   cleanNull(fields["Account"]),
+		"state":     job.state,
+		"partition": job.partition,
+	}
+	pathValues := map[string]string{
+		"command": fields["Command"],
+		"workdir": fields["WorkDir"],
+		"stdout":  fields["StdOut"],
+		"stderr":  fields["StdErr"],
+	}
+	for _, label := range c.jobDetailPathLabels {
+		label = strings.ToLower(strings.TrimSpace(label))
+		if value, ok := pathValues[label]; ok {
+			labels[label] = cleanNull(value)
+		}
+	}
+	return []metrics.Metric{{Name: "slurm_job_detail_info", Labels: labels, Value: 1}}
 }
 
 func parseJobNodeDetail(raw string, fallback jobSummary) []metrics.Metric {

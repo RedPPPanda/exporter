@@ -285,16 +285,20 @@ type SlurmProgramRegexRule struct {
 }
 
 type SlurmGlobalConfig struct {
-	CollectorConfig       `yaml:",inline"`
-	Scontrol              string   `yaml:"scontrol"`
-	Squeue                string   `yaml:"squeue"`
-	IncludeJobs           bool     `yaml:"include_jobs"`
-	IncludeNodes          bool     `yaml:"include_nodes"`
-	IncludeJobNodes       bool     `yaml:"include_job_nodes"`
-	JobNodeCacheTTL       Duration `yaml:"job_node_cache_ttl"`
-	JobNodeFailedRetryTTL Duration `yaml:"job_node_failed_retry_ttl"`
-	JobNodeRetainTTL      Duration `yaml:"job_node_retain_ttl"`
-	States                []string `yaml:"states"`
+	CollectorConfig         `yaml:",inline"`
+	Scontrol                string   `yaml:"scontrol"`
+	Squeue                  string   `yaml:"squeue"`
+	IncludeJobs             bool     `yaml:"include_jobs"`
+	IncludeNodes            bool     `yaml:"include_nodes"`
+	IncludeJobNodes         bool     `yaml:"include_job_nodes"`
+	JobNodeCacheTTL         Duration `yaml:"job_node_cache_ttl"`
+	JobNodeFailedRetryTTL   Duration `yaml:"job_node_failed_retry_ttl"`
+	JobNodeRetainTTL        Duration `yaml:"job_node_retain_ttl"`
+	IncludeJobDetailPaths   bool     `yaml:"include_job_detail_paths"`
+	JobDetailCacheTTL       Duration `yaml:"job_detail_cache_ttl"`
+	JobDetailFailedRetryTTL Duration `yaml:"job_detail_failed_retry_ttl"`
+	JobDetailPathLabels     []string `yaml:"job_detail_path_labels"`
+	States                  []string `yaml:"states"`
 }
 
 type SlurmAcctConfig struct {
@@ -479,16 +483,20 @@ func Default() Config {
 				Rules: defaultSlurmProgramRules(),
 			},
 			SlurmGlobal: SlurmGlobalConfig{
-				CollectorConfig:       CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{15 * time.Second}},
-				Scontrol:              "scontrol",
-				Squeue:                "squeue",
-				IncludeJobs:           true,
-				IncludeNodes:          true,
-				IncludeJobNodes:       true,
-				JobNodeCacheTTL:       Duration{24 * time.Hour},
-				JobNodeFailedRetryTTL: Duration{time.Minute},
-				JobNodeRetainTTL:      Duration{10 * time.Minute},
-				States:                []string{"RUNNING", "PENDING", "COMPLETING", "CONFIGURING"},
+				CollectorConfig:         CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{15 * time.Second}},
+				Scontrol:                "scontrol",
+				Squeue:                  "squeue",
+				IncludeJobs:             true,
+				IncludeNodes:            true,
+				IncludeJobNodes:         true,
+				JobNodeCacheTTL:         Duration{24 * time.Hour},
+				JobNodeFailedRetryTTL:   Duration{time.Minute},
+				JobNodeRetainTTL:        Duration{10 * time.Minute},
+				IncludeJobDetailPaths:   false,
+				JobDetailCacheTTL:       Duration{30 * 24 * time.Hour},
+				JobDetailFailedRetryTTL: Duration{5 * time.Minute},
+				JobDetailPathLabels:     []string{"command", "workdir", "stdout", "stderr"},
+				States:                  []string{"RUNNING", "PENDING", "COMPLETING", "CONFIGURING"},
 			},
 			SlurmAcct: SlurmAcctConfig{
 				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{300 * time.Second}, Timeout: Duration{30 * time.Second}},

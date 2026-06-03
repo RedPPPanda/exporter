@@ -1,2 +1,2 @@
-5eba433fd2693bbd4cf6ca8af7d1504e734710b645fc09b1d9a777788520b122  dist/node-metrics-exporter-linux-amd64
-aaa7910dce4b07fb3c8dc3408376c8673aa772e9fb94c320efc222c39deb4dd1  dist/cluster-metrics-exporter-linux-amd64
+1adc6e9544a8d2f5f7b470440f7c9220a143aa6449636fa4224a4962d1bd4d87  dist/node-metrics-exporter-linux-amd64
+60ac6388f7e93d89b3a76c5368e458d017da83db93884db153749ce64aa0583a  dist/cluster-metrics-exporter-linux-amd64

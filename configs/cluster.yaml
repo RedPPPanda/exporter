@@ -419,6 +419,14 @@ collectors:
         job_node_cache_ttl: 24h0m0s
         job_node_failed_retry_ttl: 1m0s
         job_node_retain_ttl: 10m0s
+        include_job_detail_paths: false
+        job_detail_cache_ttl: 720h0m0s
+        job_detail_failed_retry_ttl: 5m0s
+        job_detail_path_labels:
+            - command
+            - workdir
+            - stdout
+            - stderr
         states:
             - RUNNING
             - PENDING

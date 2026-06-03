@@ -79,6 +79,24 @@ func TestParseJobNodeDetailEstimatesFromNodeList(t *testing.T) {
 	assertMetric(t, out, "slurm_job_node_allocation_estimated", 1)
 }
 
+func TestParseJobDetailInfo(t *testing.T) {
+	c := &Collector{jobDetailPathLabels: []string{"command", "workdir", "stdout", "stderr"}}
+	raw := `JobId=918960 JobName=job_name
+   UserId=lixx(11935) Account=lixx JobState=RUNNING Partition=CPU-96C3TB
+   Command=/home/scms/lixx/home/lwl/test/57/ph/mpi_job.sh
+   WorkDir=/home/scms/lixx/home/lwl/test/57/ph
+   StdErr=/home/scms/lixx/home/lwl/test/57/ph/job-918960.err
+   StdOut=/home/scms/lixx/home/lwl/test/57/ph/job-918960.log
+`
+	out := c.parseJobDetailInfo(raw, jobSummary{})
+	assertLabel(t, out, "slurm_job_detail_info", "job_id", "918960")
+	assertLabel(t, out, "slurm_job_detail_info", "user", "lixx")
+	assertLabel(t, out, "slurm_job_detail_info", "command", "/home/scms/lixx/home/lwl/test/57/ph/mpi_job.sh")
+	assertLabel(t, out, "slurm_job_detail_info", "workdir", "/home/scms/lixx/home/lwl/test/57/ph")
+	assertLabel(t, out, "slurm_job_detail_info", "stdout", "/home/scms/lixx/home/lwl/test/57/ph/job-918960.log")
+	assertLabel(t, out, "slurm_job_detail_info", "stderr", "/home/scms/lixx/home/lwl/test/57/ph/job-918960.err")
+}
+
 func TestExpandNodeList(t *testing.T) {
 	got := expandNodeList("cnode[01-03,10],gnode02")
 	want := []string{"cnode01", "cnode02", "cnode03", "cnode10", "gnode02"}
