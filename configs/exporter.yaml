@@ -542,7 +542,7 @@ collectors:
         enabled: true
         interval: 5m0s
         timeout: 10s
-        collect_login_sessions: true
+        collect_login_sessions: false
         collect_login_history: false
         login_history_limit: 100
         collect_zombie_processes: false

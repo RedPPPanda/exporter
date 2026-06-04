@@ -58,7 +58,10 @@ type loginHistoryEntry struct {
 	user      string
 	tty       string
 	source    string
+	status    string
 	loginTime float64
+	logout    float64
+	duration  float64
 }
 
 func loginSessionMetrics(ctx context.Context) []metrics.Metric {
@@ -174,11 +177,18 @@ func loginHistoryMetrics(ctx context.Context, limit int) []metrics.Metric {
 			"user":    entry.user,
 			"tty":     entry.tty,
 			"source":  source,
+			"status":  entry.status,
 			"session": strconv.Itoa(i + 1),
 		}
 		ms = append(ms, metrics.Metric{Name: "user_login_history_session_info", Labels: labels, Value: 1})
 		if entry.loginTime > 0 {
 			ms = append(ms, metrics.Metric{Name: "user_login_history_session_start_timestamp_seconds", Labels: labels, Value: entry.loginTime})
+		}
+		if entry.logout > 0 {
+			ms = append(ms, metrics.Metric{Name: "user_login_history_session_logout_timestamp_seconds", Labels: labels, Value: entry.logout})
+		}
+		if entry.duration > 0 {
+			ms = append(ms, metrics.Metric{Name: "user_login_history_session_duration_seconds", Labels: labels, Value: entry.duration})
 		}
 	}
 	ms = append(ms, metrics.Metric{Name: "user_login_history_entries_total", Value: float64(len(entries))})
@@ -220,14 +230,109 @@ func parseLastEntries(raw string, loc *time.Location) []loginHistoryEntry {
 			source = cleanWhoSource(strings.Join(sourceFields, " "))
 		}
 		loginTime := parseLastTimestamp(fields[dateIdx:dateIdx+5], loc)
+		status, logout, duration := parseLastSessionEnd(fields[dateIdx+5:], loginTime, loc)
 		entries = append(entries, loginHistoryEntry{
 			user:      user,
 			tty:       fields[1],
 			source:    source,
+			status:    status,
 			loginTime: loginTime,
+			logout:    logout,
+			duration:  duration,
 		})
 	}
 	return entries
+}
+
+func parseLastSessionEnd(fields []string, loginTime float64, loc *time.Location) (string, float64, float64) {
+	if len(fields) == 0 {
+		return "unknown", 0, 0
+	}
+	joined := strings.Join(fields, " ")
+	switch {
+	case strings.Contains(joined, "still logged in"):
+		return "active", 0, 0
+	case strings.Contains(joined, "gone - no logout"):
+		return "no_logout", 0, 0
+	case strings.Contains(joined, "down"):
+		return "down", 0, parseDurationFromLastFields(fields)
+	case strings.Contains(joined, "crash"):
+		return "crash", 0, parseDurationFromLastFields(fields)
+	}
+	for i := 0; i+2 < len(fields); i++ {
+		if fields[i] != "-" || !looksClock(fields[i+1]) {
+			continue
+		}
+		logout := parseLogoutClock(loginTime, fields[i+1], loc)
+		duration := parseDurationFromLastFields(fields)
+		if duration <= 0 && logout > loginTime && loginTime > 0 {
+			duration = logout - loginTime
+		}
+		return "closed", logout, duration
+	}
+	return "unknown", 0, parseDurationFromLastFields(fields)
+}
+
+func parseDurationFromLastFields(fields []string) float64 {
+	for _, field := range fields {
+		if strings.HasPrefix(field, "(") && strings.HasSuffix(field, ")") {
+			if seconds := parseLastDuration(strings.Trim(field, "()")); seconds > 0 {
+				return seconds
+			}
+		}
+	}
+	return 0
+}
+
+func parseLastDuration(raw string) float64 {
+	days := 0
+	if strings.Contains(raw, "+") {
+		parts := strings.SplitN(raw, "+", 2)
+		parsedDays, err := strconv.Atoi(parts[0])
+		if err != nil {
+			return 0
+		}
+		days = parsedDays
+		raw = parts[1]
+	}
+	parts := strings.Split(raw, ":")
+	if len(parts) != 2 {
+		return 0
+	}
+	hours, err1 := strconv.Atoi(parts[0])
+	minutes, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return 0
+	}
+	return float64(days*24*3600 + hours*3600 + minutes*60)
+}
+
+func parseLogoutClock(loginTime float64, clock string, loc *time.Location) float64 {
+	if loginTime <= 0 || !looksClock(clock) {
+		return 0
+	}
+	parts := strings.Split(clock, ":")
+	hour, err1 := strconv.Atoi(parts[0])
+	minute, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return 0
+	}
+	start := time.Unix(int64(loginTime), 0).In(loc)
+	logout := time.Date(start.Year(), start.Month(), start.Day(), hour, minute, 0, 0, loc)
+	if logout.Before(start) {
+		logout = logout.Add(24 * time.Hour)
+	}
+	return float64(logout.Unix())
+}
+
+func looksClock(raw string) bool {
+	parts := strings.Split(raw, ":")
+	if len(parts) != 2 {
+		return false
+	}
+	_, err1 := strconv.Atoi(parts[0])
+	_, err2 := strconv.Atoi(parts[1])
+	return err1 == nil && err2 == nil
 }
 
 func findLastDateIndex(fields []string) int {

@@ -1695,7 +1695,7 @@ users:
   enabled: true
   interval: 300s
   timeout: 10s
-  collect_login_sessions: true
+  collect_login_sessions: false
   collect_login_history: false
   login_history_limit: 100
   collect_zombie_processes: false
@@ -1703,7 +1703,7 @@ users:
 
 参数：
 
-- `collect_login_sessions`：是否统计当前节点登录 session。开启后输出总数、按用户/来源聚合和当前 session 明细。
+- `collect_login_sessions`：是否统计当前节点登录 session。默认关闭；开启后输出总数、按用户/来源聚合和当前 session 明细。
 - `collect_login_history`：是否通过 `last -w` 读取本机登录历史。默认关闭，建议只在登录节点开启。
 - `login_history_limit`：每轮最多读取多少条 `last -w` 历史记录，默认 `100`。
 - `collect_zombie_processes`：是否额外通过 `ps` 统计 zombie 总数。默认关闭，因为 system collector 已经有 `node_processes_zombie`。
@@ -1725,8 +1725,10 @@ node_ext_user_login_session_start_timestamp_seconds{user="alice",tty="pts/0",sou
 node_ext_user_login_history_entries_total
 node_ext_user_login_history_sessions{user="alice"}
 node_ext_user_login_history_sessions_by_source{source="192.168.1.10"}
-node_ext_user_login_history_session_info{user="alice",tty="pts/0",source="192.168.1.10",session="1"}
-node_ext_user_login_history_session_start_timestamp_seconds{user="alice",tty="pts/0",source="192.168.1.10",session="1"}
+node_ext_user_login_history_session_info{user="alice",tty="pts/0",source="192.168.1.10",status="closed",session="1"}
+node_ext_user_login_history_session_start_timestamp_seconds{user="alice",tty="pts/0",source="192.168.1.10",status="closed",session="1"}
+node_ext_user_login_history_session_logout_timestamp_seconds{user="alice",tty="pts/0",source="192.168.1.10",status="closed",session="1"}
+node_ext_user_login_history_session_duration_seconds{user="alice",tty="pts/0",source="192.168.1.10",status="closed",session="1"}
 node_ext_user_last_login_timestamp_seconds{user="alice"}
 node_ext_user_zombie_processes_total
 ```
@@ -1735,6 +1737,7 @@ node_ext_user_zombie_processes_total
 
 - `node_ext_user_login_session_info` 表示当前登录 session，值固定为 1。`source` 来自 `who` 输出的来源字段；本地登录标记为 `local`。
 - `session` 是本轮 `who` 输出中的序号，只用于区分同一用户同一来源的多个 session，不保证跨采集周期稳定。
+- `node_ext_user_login_history_session_info` 的 `status` 取值包括 `active/closed/down/crash/no_logout/unknown`。
 - `node_ext_user_login_history_*` 来自本机 `/var/log/wtmp`，只代表该节点能看到的登录历史，不代表 LDAP/SSSD 全局登录历史。
 - 不做长期未登录用户判断。
 - LDAP/SSSD 集群里的用户状态应从 LDAP、登录节点审计日志或 Slurm accounting 侧统一判断。

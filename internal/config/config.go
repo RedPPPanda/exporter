@@ -571,7 +571,7 @@ func Default() Config {
 					MaxLookupsPerCollect: 500,
 				},
 			},
-			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: true, CollectLoginHistory: false, LoginHistoryLimit: 100, CollectZombieProcesses: false},
+			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: false, CollectLoginHistory: false, LoginHistoryLimit: 100, CollectZombieProcesses: false},
 			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
 		},
 	}
