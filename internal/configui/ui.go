@@ -1479,7 +1479,9 @@ func (ui *UI) editUsers() {
 		fmt.Println("collectors.users")
 		fmt.Println("1. 通用参数")
 		fmt.Println("2. collect_login_sessions:", u.CollectLoginSessions)
-		fmt.Println("3. collect_zombie_processes:", u.CollectZombieProcesses)
+		fmt.Println("3. collect_login_history:", u.CollectLoginHistory)
+		fmt.Println("4. login_history_limit:", u.LoginHistoryLimit)
+		fmt.Println("5. collect_zombie_processes:", u.CollectZombieProcesses)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1488,6 +1490,12 @@ func (ui *UI) editUsers() {
 			u.CollectLoginSessions = ui.promptBool("collect_login_sessions", u.CollectLoginSessions)
 			ui.dirty = true
 		case "3":
+			u.CollectLoginHistory = ui.promptBool("collect_login_history", u.CollectLoginHistory)
+			ui.dirty = true
+		case "4":
+			u.LoginHistoryLimit = int(ui.promptInt64("login_history_limit", int64(u.LoginHistoryLimit)))
+			ui.dirty = true
+		case "5":
 			u.CollectZombieProcesses = ui.promptBool("collect_zombie_processes", u.CollectZombieProcesses)
 			ui.dirty = true
 		case "b":

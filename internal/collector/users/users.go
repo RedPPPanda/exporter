@@ -14,11 +14,21 @@ import (
 
 type Collector struct {
 	collectLoginSessions   bool
+	collectLoginHistory    bool
+	loginHistoryLimit      int
 	collectZombieProcesses bool
 }
 
 func New(cfg config.UsersConfig) *Collector {
-	return &Collector{collectLoginSessions: cfg.CollectLoginSessions, collectZombieProcesses: cfg.CollectZombieProcesses}
+	if cfg.LoginHistoryLimit <= 0 {
+		cfg.LoginHistoryLimit = 100
+	}
+	return &Collector{
+		collectLoginSessions:   cfg.CollectLoginSessions,
+		collectLoginHistory:    cfg.CollectLoginHistory,
+		loginHistoryLimit:      cfg.LoginHistoryLimit,
+		collectZombieProcesses: cfg.CollectZombieProcesses,
+	}
 }
 
 func (c *Collector) Name() string { return "users" }
@@ -28,6 +38,9 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	if c.collectLoginSessions {
 		ms = append(ms, loginSessionMetrics(ctx)...)
 	}
+	if c.collectLoginHistory {
+		ms = append(ms, loginHistoryMetrics(ctx, c.loginHistoryLimit)...)
+	}
 	if c.collectZombieProcesses {
 		ms = append(ms, metrics.Metric{Name: "user_zombie_processes_total", Value: float64(zombieProcessCount(ctx))})
 	}
@@ -35,6 +48,13 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 type loginSession struct {
+	user      string
+	tty       string
+	source    string
+	loginTime float64
+}
+
+type loginHistoryEntry struct {
 	user      string
 	tty       string
 	source    string
@@ -122,6 +142,158 @@ func cleanWhoSource(raw string) string {
 		return "local"
 	}
 	return raw
+}
+
+func loginHistoryMetrics(ctx context.Context, limit int) []metrics.Metric {
+	if limit <= 0 {
+		limit = 100
+	}
+	out, err := collector.RunCommand(ctx, "last", "-Fw", "-n", strconv.Itoa(limit))
+	if err != nil {
+		out, err = collector.RunCommand(ctx, "last", "-w", "-n", strconv.Itoa(limit))
+	}
+	if err != nil {
+		return []metrics.Metric{{Name: "user_login_history_entries_total", Value: 0}}
+	}
+	entries := parseLastEntries(out, time.Local)
+	var ms []metrics.Metric
+	byUser := map[string]int{}
+	bySource := map[string]int{}
+	lastByUser := map[string]float64{}
+	for i, entry := range entries {
+		byUser[entry.user]++
+		source := entry.source
+		if source == "" {
+			source = "local"
+		}
+		bySource[source]++
+		if entry.loginTime > lastByUser[entry.user] {
+			lastByUser[entry.user] = entry.loginTime
+		}
+		labels := map[string]string{
+			"user":    entry.user,
+			"tty":     entry.tty,
+			"source":  source,
+			"session": strconv.Itoa(i + 1),
+		}
+		ms = append(ms, metrics.Metric{Name: "user_login_history_session_info", Labels: labels, Value: 1})
+		if entry.loginTime > 0 {
+			ms = append(ms, metrics.Metric{Name: "user_login_history_session_start_timestamp_seconds", Labels: labels, Value: entry.loginTime})
+		}
+	}
+	ms = append(ms, metrics.Metric{Name: "user_login_history_entries_total", Value: float64(len(entries))})
+	for user, count := range byUser {
+		ms = append(ms, metrics.Metric{Name: "user_login_history_sessions", Labels: map[string]string{"user": user}, Value: float64(count)})
+	}
+	for source, count := range bySource {
+		ms = append(ms, metrics.Metric{Name: "user_login_history_sessions_by_source", Labels: map[string]string{"source": source}, Value: float64(count)})
+	}
+	for user, ts := range lastByUser {
+		if ts > 0 {
+			ms = append(ms, metrics.Metric{Name: "user_last_login_timestamp_seconds", Labels: map[string]string{"user": user}, Value: ts})
+		}
+	}
+	return ms
+}
+
+func parseLastEntries(raw string, loc *time.Location) []loginHistoryEntry {
+	var entries []loginHistoryEntry
+	for _, line := range strings.Split(raw, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 7 {
+			continue
+		}
+		user := fields[0]
+		if user == "reboot" || user == "shutdown" || user == "wtmp" || strings.HasPrefix(user, "btmp") {
+			continue
+		}
+		if fields[1] == "system" && len(fields) > 2 && fields[2] == "boot" {
+			continue
+		}
+		dateIdx := findLastDateIndex(fields)
+		if dateIdx < 0 || dateIdx+4 >= len(fields) {
+			continue
+		}
+		sourceFields := fields[2:dateIdx]
+		source := "local"
+		if len(sourceFields) > 0 {
+			source = cleanWhoSource(strings.Join(sourceFields, " "))
+		}
+		loginTime := parseLastTimestamp(fields[dateIdx:dateIdx+5], loc)
+		entries = append(entries, loginHistoryEntry{
+			user:      user,
+			tty:       fields[1],
+			source:    source,
+			loginTime: loginTime,
+		})
+	}
+	return entries
+}
+
+func findLastDateIndex(fields []string) int {
+	for i := 0; i+4 < len(fields); i++ {
+		if isWeekday(fields[i]) && isMonth(fields[i+1]) {
+			return i
+		}
+	}
+	return -1
+}
+
+func parseLastTimestamp(parts []string, loc *time.Location) float64 {
+	if len(parts) < 4 {
+		return 0
+	}
+	candidates := []struct {
+		raw    string
+		layout string
+	}{
+		{strings.Join(firstN(parts, 5), " "), "Mon Jan 2 15:04:05 2006"},
+		{strings.Join(firstN(parts, 5), " "), "Mon Jan _2 15:04:05 2006"},
+		{strings.Join(firstN(parts, 5), " "), "Mon Jan 2 15:04 2006"},
+		{strings.Join(firstN(parts, 5), " "), "Mon Jan _2 15:04 2006"},
+		{strings.Join(firstN(parts, 4), " "), "Mon Jan 2 15:04"},
+		{strings.Join(firstN(parts, 4), " "), "Mon Jan _2 15:04"},
+	}
+	for _, candidate := range candidates {
+		if candidate.raw == "" {
+			continue
+		}
+		ts, err := time.ParseInLocation(candidate.layout, candidate.raw, loc)
+		if err != nil {
+			continue
+		}
+		if !strings.Contains(candidate.layout, "2006") {
+			now := time.Now().In(loc)
+			ts = time.Date(now.Year(), ts.Month(), ts.Day(), ts.Hour(), ts.Minute(), ts.Second(), 0, loc)
+		}
+		return float64(ts.Unix())
+	}
+	return 0
+}
+
+func firstN(values []string, n int) []string {
+	if len(values) < n {
+		return nil
+	}
+	return values[:n]
+}
+
+func isWeekday(raw string) bool {
+	switch raw {
+	case "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun":
+		return true
+	default:
+		return false
+	}
+}
+
+func isMonth(raw string) bool {
+	switch raw {
+	case "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec":
+		return true
+	default:
+		return false
+	}
 }
 
 func zombieProcessCount(ctx context.Context) int {
