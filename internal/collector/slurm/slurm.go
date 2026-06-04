@@ -446,8 +446,10 @@ func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]*discover
 			for _, pid := range readPIDsFromPatterns(path, c.cgroup.ProcFilePatterns) {
 				job.pids[pid] = true
 			}
-			if mem, ok := readFirstUintFile(path, c.cgroup.MemoryCurrentFiles); ok {
-				job.memoryBytes = float64(mem)
+			if c.jobIDFromBase(path) == jobID {
+				if mem, ok := readFirstUintFile(path, c.cgroup.MemoryCurrentFiles); ok {
+					job.memoryBytes = float64(mem)
+				}
 			}
 			return nil
 		})
@@ -496,6 +498,17 @@ func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]*discove
 func (c *Collector) jobIDFromPath(path string) string {
 	for _, re := range c.jobDirPatterns {
 		matches := re.FindStringSubmatch(path)
+		if len(matches) > 1 {
+			return matches[1]
+		}
+	}
+	return ""
+}
+
+func (c *Collector) jobIDFromBase(path string) string {
+	base := filepath.Base(path)
+	for _, re := range c.jobDirPatterns {
+		matches := re.FindStringSubmatch(base)
 		if len(matches) > 1 {
 			return matches[1]
 		}
