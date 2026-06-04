@@ -3,7 +3,9 @@ package users
 import (
 	"bufio"
 	"context"
+	"strconv"
 	"strings"
+	"time"
 
 	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/config"
@@ -24,7 +26,7 @@ func (c *Collector) Name() string { return "users" }
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	var ms []metrics.Metric
 	if c.collectLoginSessions {
-		ms = append(ms, metrics.Metric{Name: "user_login_sessions_total", Value: float64(loginSessionCount(ctx))})
+		ms = append(ms, loginSessionMetrics(ctx)...)
 	}
 	if c.collectZombieProcesses {
 		ms = append(ms, metrics.Metric{Name: "user_zombie_processes_total", Value: float64(zombieProcessCount(ctx))})
@@ -32,18 +34,94 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	return ms, nil
 }
 
-func loginSessionCount(ctx context.Context) int {
+type loginSession struct {
+	user      string
+	tty       string
+	source    string
+	loginTime float64
+}
+
+func loginSessionMetrics(ctx context.Context) []metrics.Metric {
 	out, err := collector.RunCommand(ctx, "who")
 	if err != nil {
-		return 0
+		return []metrics.Metric{{Name: "user_login_sessions_total", Value: 0}}
 	}
-	count := 0
-	for _, fields := range collector.FieldsByLine(out) {
-		if len(fields) > 0 {
-			count++
+	sessions := parseWhoSessions(out, time.Local)
+	var ms []metrics.Metric
+	byUser := map[string]int{}
+	bySource := map[string]int{}
+	for i, session := range sessions {
+		byUser[session.user]++
+		source := session.source
+		if source == "" {
+			source = "local"
+		}
+		bySource[source]++
+		labels := map[string]string{
+			"user":    session.user,
+			"tty":     session.tty,
+			"source":  source,
+			"session": strconv.Itoa(i + 1),
+		}
+		ms = append(ms, metrics.Metric{Name: "user_login_session_info", Labels: labels, Value: 1})
+		if session.loginTime > 0 {
+			ms = append(ms, metrics.Metric{Name: "user_login_session_start_timestamp_seconds", Labels: labels, Value: session.loginTime})
 		}
 	}
-	return count
+	ms = append(ms, metrics.Metric{Name: "user_login_sessions_total", Value: float64(len(sessions))})
+	for user, count := range byUser {
+		ms = append(ms, metrics.Metric{Name: "user_login_sessions", Labels: map[string]string{"user": user}, Value: float64(count)})
+	}
+	for source, count := range bySource {
+		ms = append(ms, metrics.Metric{Name: "user_login_sessions_by_source", Labels: map[string]string{"source": source}, Value: float64(count)})
+	}
+	return ms
+}
+
+func parseWhoSessions(raw string, loc *time.Location) []loginSession {
+	var sessions []loginSession
+	for _, fields := range collector.FieldsByLine(raw) {
+		if len(fields) < 2 {
+			continue
+		}
+		session := loginSession{
+			user:   fields[0],
+			tty:    fields[1],
+			source: "local",
+		}
+		if len(fields) >= 4 {
+			session.loginTime = parseWhoTimestamp(fields[2], fields[3], loc)
+		}
+		if len(fields) >= 5 {
+			session.source = cleanWhoSource(strings.Join(fields[4:], " "))
+		}
+		sessions = append(sessions, session)
+	}
+	return sessions
+}
+
+func parseWhoTimestamp(datePart, timePart string, loc *time.Location) float64 {
+	raw := datePart + " " + timePart
+	for _, layout := range []string{"2006-01-02 15:04", "2006-01-02 15:04:05", "Jan 2 15:04"} {
+		if ts, err := time.ParseInLocation(layout, raw, loc); err == nil {
+			if layout == "Jan 2 15:04" {
+				now := time.Now().In(loc)
+				ts = time.Date(now.Year(), ts.Month(), ts.Day(), ts.Hour(), ts.Minute(), ts.Second(), 0, loc)
+			}
+			return float64(ts.Unix())
+		}
+	}
+	return 0
+}
+
+func cleanWhoSource(raw string) string {
+	raw = strings.TrimSpace(raw)
+	raw = strings.TrimPrefix(raw, "(")
+	raw = strings.TrimSuffix(raw, ")")
+	if raw == "" {
+		return "local"
+	}
+	return raw
 }
 
 func zombieProcessCount(ctx context.Context) int {

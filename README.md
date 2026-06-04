@@ -1701,7 +1701,7 @@ users:
 
 参数：
 
-- `collect_login_sessions`：是否统计当前节点登录 session 总数。
+- `collect_login_sessions`：是否统计当前节点登录 session。开启后输出总数、按用户/来源聚合和当前 session 明细。
 - `collect_zombie_processes`：是否额外通过 `ps` 统计 zombie 总数。默认关闭，因为 system collector 已经有 `node_processes_zombie`。
 
 数据来源：
@@ -1713,10 +1713,17 @@ users:
 
 ```text
 node_ext_user_login_sessions_total
+node_ext_user_login_sessions{user="alice"}
+node_ext_user_login_sessions_by_source{source="192.168.1.10"}
+node_ext_user_login_session_info{user="alice",tty="pts/0",source="192.168.1.10",session="1"}
+node_ext_user_login_session_start_timestamp_seconds{user="alice",tty="pts/0",source="192.168.1.10",session="1"}
 node_ext_user_zombie_processes_total
 ```
 
 说明：
+
+- `node_ext_user_login_session_info` 表示当前登录 session，值固定为 1。`source` 来自 `who` 输出的来源字段；本地登录标记为 `local`。
+- `session` 是本轮 `who` 输出中的序号，只用于区分同一用户同一来源的多个 session，不保证跨采集周期稳定。
 
 - 不输出用户名 label。
 - 不做长期未登录用户判断。
