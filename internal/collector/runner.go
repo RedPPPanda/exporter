@@ -114,7 +114,7 @@ func (r *Runner) SourcesForWithGroups(groups, collectors []string, configuredGro
 func (r *Runner) Start(ctx context.Context) {
 	for i := range r.collectors {
 		reg := r.collectors[i]
-		go r.loop(ctx, reg, r.initialDelay(reg.interval))
+		go r.loop(ctx, reg)
 	}
 }
 
@@ -209,8 +209,8 @@ func (r *Runner) DiagnoseOnly(ctx context.Context, only map[string]bool) []Diagn
 	return results
 }
 
-func (r *Runner) loop(ctx context.Context, reg registered, initialDelay time.Duration) {
-	timer := time.NewTimer(initialDelay)
+func (r *Runner) loop(ctx context.Context, reg registered) {
+	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
 		select {
@@ -242,17 +242,6 @@ func (r *Runner) loop(ctx context.Context, reg registered, initialDelay time.Dur
 			timer.Reset(r.nextInterval(reg.interval))
 		}
 	}
-}
-
-func (r *Runner) initialDelay(interval time.Duration) time.Duration {
-	if interval <= 0 || r.jitter <= 0 {
-		return 0
-	}
-	max := int64(float64(interval) * r.jitter)
-	if max <= 0 {
-		return 0
-	}
-	return time.Duration(rand.Int63n(max + 1))
 }
 
 func (r *Runner) nextInterval(interval time.Duration) time.Duration {
