@@ -1169,8 +1169,9 @@ func (ui *UI) editGPFSAPIManagement() {
 		fmt.Println("collectors.gpfs_api.management")
 		fmt.Println("1. enabled:", c.Enabled)
 		fmt.Println("2. refresh_interval:", c.RefreshInterval.Duration)
-		fmt.Println("3. filesystems")
-		fmt.Println("4. collect_filesets:", c.CollectFilesets)
+		fmt.Println("3. timeout:", c.Timeout.Duration)
+		fmt.Println("4. filesystems")
+		fmt.Println("5. collect_filesets:", c.CollectFilesets)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1180,8 +1181,11 @@ func (ui *UI) editGPFSAPIManagement() {
 			c.RefreshInterval.Duration = ui.promptDuration("refresh_interval", c.RefreshInterval.Duration)
 			ui.dirty = true
 		case "3":
-			ui.editStringList("filesystems", &c.Filesystems)
+			c.Timeout.Duration = ui.promptDuration("timeout", c.Timeout.Duration)
+			ui.dirty = true
 		case "4":
+			ui.editStringList("filesystems", &c.Filesystems)
+		case "5":
 			c.CollectFilesets = ui.promptBool("collect_filesets", c.CollectFilesets)
 			ui.dirty = true
 		case "b":
@@ -1197,14 +1201,15 @@ func (ui *UI) editGPFSAPIQuota() {
 		fmt.Println("collectors.gpfs_api.quota")
 		fmt.Println("1. enabled:", c.Enabled)
 		fmt.Println("2. refresh_interval:", c.RefreshInterval.Duration)
-		fmt.Println("3. filesystems")
-		fmt.Println("4. filesets")
-		fmt.Println("5. include_types")
-		fmt.Println("6. block_unit_bytes:", c.BlockUnitBytes)
-		fmt.Println("7. max_pages:", c.MaxPages)
-		fmt.Println("8. max_entries:", c.MaxEntries)
-		fmt.Println("9. emit_zero_limits:", c.EmitZeroLimits)
-		fmt.Println("10. emit_zero_usage:", c.EmitZeroUsage)
+		fmt.Println("3. timeout:", c.Timeout.Duration)
+		fmt.Println("4. filesystems")
+		fmt.Println("5. filesets")
+		fmt.Println("6. include_types")
+		fmt.Println("7. block_unit_bytes:", c.BlockUnitBytes)
+		fmt.Println("8. max_pages:", c.MaxPages)
+		fmt.Println("9. max_entries:", c.MaxEntries)
+		fmt.Println("10. emit_zero_limits:", c.EmitZeroLimits)
+		fmt.Println("11. emit_zero_usage:", c.EmitZeroUsage)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1214,24 +1219,27 @@ func (ui *UI) editGPFSAPIQuota() {
 			c.RefreshInterval.Duration = ui.promptDuration("refresh_interval", c.RefreshInterval.Duration)
 			ui.dirty = true
 		case "3":
-			ui.editStringList("filesystems", &c.Filesystems)
+			c.Timeout.Duration = ui.promptDuration("timeout", c.Timeout.Duration)
+			ui.dirty = true
 		case "4":
-			ui.editStringList("filesets", &c.Filesets)
+			ui.editStringList("filesystems", &c.Filesystems)
 		case "5":
-			ui.editStringList("include_types", &c.IncludeTypes)
+			ui.editStringList("filesets", &c.Filesets)
 		case "6":
+			ui.editStringList("include_types", &c.IncludeTypes)
+		case "7":
 			c.BlockUnitBytes = ui.promptFloat64("block_unit_bytes", c.BlockUnitBytes)
 			ui.dirty = true
-		case "7":
+		case "8":
 			c.MaxPages = int(ui.promptInt64("max_pages", int64(c.MaxPages)))
 			ui.dirty = true
-		case "8":
+		case "9":
 			c.MaxEntries = int(ui.promptInt64("max_entries", int64(c.MaxEntries)))
 			ui.dirty = true
-		case "9":
+		case "10":
 			c.EmitZeroLimits = ui.promptBool("emit_zero_limits", c.EmitZeroLimits)
 			ui.dirty = true
-		case "10":
+		case "11":
 			c.EmitZeroUsage = ui.promptBool("emit_zero_usage", c.EmitZeroUsage)
 			ui.dirty = true
 		case "b":
@@ -1247,7 +1255,8 @@ func (ui *UI) editGPFSAPIRecoveryGroups() {
 		fmt.Println("collectors.gpfs_api.recovery_groups")
 		fmt.Println("1. enabled:", c.Enabled)
 		fmt.Println("2. refresh_interval:", c.RefreshInterval.Duration)
-		fmt.Println("3. max_groups:", c.MaxGroups)
+		fmt.Println("3. timeout:", c.Timeout.Duration)
+		fmt.Println("4. max_groups:", c.MaxGroups)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1257,6 +1266,9 @@ func (ui *UI) editGPFSAPIRecoveryGroups() {
 			c.RefreshInterval.Duration = ui.promptDuration("refresh_interval", c.RefreshInterval.Duration)
 			ui.dirty = true
 		case "3":
+			c.Timeout.Duration = ui.promptDuration("timeout", c.Timeout.Duration)
+			ui.dirty = true
+		case "4":
 			c.MaxGroups = int(ui.promptInt64("max_groups", int64(c.MaxGroups)))
 			ui.dirty = true
 		case "b":
@@ -1272,8 +1284,9 @@ func (ui *UI) editGPFSAPIPhysicalDisks() {
 		fmt.Println("collectors.gpfs_api.physical_disks")
 		fmt.Println("1. enabled:", c.Enabled)
 		fmt.Println("2. refresh_interval:", c.RefreshInterval.Duration)
-		fmt.Println("3. max_groups:", c.MaxGroups)
-		fmt.Println("4. max_disks:", c.MaxDisks)
+		fmt.Println("3. timeout:", c.Timeout.Duration)
+		fmt.Println("4. max_groups:", c.MaxGroups)
+		fmt.Println("5. max_disks:", c.MaxDisks)
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -1283,9 +1296,12 @@ func (ui *UI) editGPFSAPIPhysicalDisks() {
 			c.RefreshInterval.Duration = ui.promptDuration("refresh_interval", c.RefreshInterval.Duration)
 			ui.dirty = true
 		case "3":
-			c.MaxGroups = int(ui.promptInt64("max_groups", int64(c.MaxGroups)))
+			c.Timeout.Duration = ui.promptDuration("timeout", c.Timeout.Duration)
 			ui.dirty = true
 		case "4":
+			c.MaxGroups = int(ui.promptInt64("max_groups", int64(c.MaxGroups)))
+			ui.dirty = true
+		case "5":
 			c.MaxDisks = int(ui.promptInt64("max_disks", int64(c.MaxDisks)))
 			ui.dirty = true
 		case "b":

@@ -66,10 +66,22 @@ func Cluster(r *collector.Runner, cfg config.Config) {
 			r.AddWithGroup(c, cc.Interval.Duration, cc.Timeout.Duration, group)
 		}
 	}
+	addGPFSAPISub := func(c collector.Collector, enabled bool, interval, timeout config.Duration) {
+		if cfg.Collectors.GPFSAPI.Enabled && enabled {
+			if timeout.Duration == 0 {
+				timeout = cfg.Collectors.GPFSAPI.Timeout
+			}
+			r.AddWithGroup(c, interval.Duration, timeout.Duration, "cluster")
+		}
+	}
 
 	add(slurmglobal.New(cfg.Collectors.SlurmGlobal), cfg.Collectors.SlurmGlobal.CollectorConfig, "cluster")
 	add(slurmacct.New(cfg.Collectors.SlurmAcct), cfg.Collectors.SlurmAcct.CollectorConfig, "cluster")
-	add(gpfsapi.New(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.CollectorConfig, "cluster")
+	add(gpfsapi.NewPerfmon(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.CollectorConfig, "cluster")
+	addGPFSAPISub(gpfsapi.NewManagement(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.Management.Enabled, cfg.Collectors.GPFSAPI.Management.RefreshInterval, cfg.Collectors.GPFSAPI.Management.Timeout)
+	addGPFSAPISub(gpfsapi.NewRecoveryGroups(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.RecoveryGroups.Enabled, cfg.Collectors.GPFSAPI.RecoveryGroups.RefreshInterval, cfg.Collectors.GPFSAPI.RecoveryGroups.Timeout)
+	addGPFSAPISub(gpfsapi.NewPhysicalDisks(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.PhysicalDisks.Enabled, cfg.Collectors.GPFSAPI.PhysicalDisks.RefreshInterval, cfg.Collectors.GPFSAPI.PhysicalDisks.Timeout)
+	addGPFSAPISub(gpfsapi.NewQuota(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.Quota.Enabled, cfg.Collectors.GPFSAPI.Quota.RefreshInterval, cfg.Collectors.GPFSAPI.Quota.Timeout)
 	add(services.New(cfg.Collectors.Services), cfg.Collectors.Services.CollectorConfig, "slow")
 	add(textfile.New(cfg.Collectors.Textfile), cfg.Collectors.Textfile.CollectorConfig, "slow")
 	add(checks.New(cfg.Collectors.Checks), cfg.Collectors.Checks.CollectorConfig, "slow")

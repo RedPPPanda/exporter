@@ -350,6 +350,7 @@ type GPFSAPIMetricNames struct {
 type GPFSAPIManagementConfig struct {
 	Enabled         bool     `yaml:"enabled"`
 	RefreshInterval Duration `yaml:"refresh_interval"`
+	Timeout         Duration `yaml:"timeout"`
 	Filesystems     []string `yaml:"filesystems"`
 	CollectFilesets bool     `yaml:"collect_filesets"`
 }
@@ -357,6 +358,7 @@ type GPFSAPIManagementConfig struct {
 type GPFSAPIQuotaConfig struct {
 	Enabled         bool     `yaml:"enabled"`
 	RefreshInterval Duration `yaml:"refresh_interval"`
+	Timeout         Duration `yaml:"timeout"`
 	Filesystems     []string `yaml:"filesystems"`
 	Filesets        []string `yaml:"filesets"`
 	IncludeTypes    []string `yaml:"include_types"`
@@ -370,12 +372,14 @@ type GPFSAPIQuotaConfig struct {
 type GPFSAPIRecoveryConfig struct {
 	Enabled         bool     `yaml:"enabled"`
 	RefreshInterval Duration `yaml:"refresh_interval"`
+	Timeout         Duration `yaml:"timeout"`
 	MaxGroups       int      `yaml:"max_groups"`
 }
 
 type GPFSAPIPhysicalDiskConfig struct {
 	Enabled         bool     `yaml:"enabled"`
 	RefreshInterval Duration `yaml:"refresh_interval"`
+	Timeout         Duration `yaml:"timeout"`
 	MaxGroups       int      `yaml:"max_groups"`
 	MaxDisks        int      `yaml:"max_disks"`
 }
@@ -538,11 +542,13 @@ func Default() Config {
 				Management: GPFSAPIManagementConfig{
 					Enabled:         true,
 					RefreshInterval: Duration{5 * time.Minute},
+					Timeout:         Duration{20 * time.Second},
 					CollectFilesets: true,
 				},
 				Quota: GPFSAPIQuotaConfig{
 					Enabled:         false,
 					RefreshInterval: Duration{24 * time.Hour},
+					Timeout:         Duration{2 * time.Minute},
 					Filesets:        []string{"home"},
 					IncludeTypes:    []string{"USR", "GRP", "FILESET"},
 					BlockUnitBytes:  1024,
@@ -554,11 +560,13 @@ func Default() Config {
 				RecoveryGroups: GPFSAPIRecoveryConfig{
 					Enabled:         true,
 					RefreshInterval: Duration{5 * time.Minute},
+					Timeout:         Duration{30 * time.Second},
 					MaxGroups:       100,
 				},
 				PhysicalDisks: GPFSAPIPhysicalDiskConfig{
 					Enabled:         false,
 					RefreshInterval: Duration{10 * time.Minute},
+					Timeout:         Duration{2 * time.Minute},
 					MaxGroups:       100,
 					MaxDisks:        2000,
 				},
@@ -638,7 +646,7 @@ func defaultNodeMetricGroups() map[string][]string {
 
 func defaultClusterMetricGroups() map[string][]string {
 	return map[string][]string{
-		"cluster": {"slurm_global", "slurm_acct", "gpfs_api"},
+		"cluster": {"slurm_global", "slurm_acct", "gpfs_api", "gpfs_api_management", "gpfs_api_recovery_groups", "gpfs_api_physical_disks", "gpfs_api_quota"},
 		"slow":    {"services", "textfile", "checks"},
 	}
 }

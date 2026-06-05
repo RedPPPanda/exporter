@@ -505,11 +505,13 @@ collectors:
         management:
             enabled: true
             refresh_interval: 5m0s
+            timeout: 20s
             filesystems: []
             collect_filesets: true
         quota:
             enabled: false
             refresh_interval: 24h0m0s
+            timeout: 2m0s
             filesystems: []
             filesets:
                 - home
@@ -525,10 +527,12 @@ collectors:
         recovery_groups:
             enabled: true
             refresh_interval: 5m0s
+            timeout: 30s
             max_groups: 100
         physical_disks:
             enabled: false
             refresh_interval: 10m0s
+            timeout: 2m0s
             max_groups: 100
             max_disks: 2000
         identity_cache:

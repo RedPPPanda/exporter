@@ -21,6 +21,8 @@ import (
 )
 
 type Collector struct {
+	name         string
+	mode         collectMode
 	instances    []instance
 	metricNames  config.GPFSAPIMetricNames
 	latencyScale float64
@@ -36,6 +38,17 @@ type Collector struct {
 	idCache      map[string]identityEntry
 	idLookups    int
 }
+
+type collectMode int
+
+const (
+	modeAll collectMode = iota
+	modePerfmon
+	modeManagement
+	modeQuota
+	modeRecovery
+	modePhysical
+)
 
 type instance struct {
 	name               string
@@ -83,14 +96,44 @@ type identityEntry struct {
 }
 
 func New(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api", modeAll)
+}
+
+func NewPerfmon(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api", modePerfmon)
+}
+
+func NewManagement(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api_management", modeManagement)
+}
+
+func NewQuota(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api_quota", modeQuota)
+}
+
+func NewRecoveryGroups(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api_recovery_groups", modeRecovery)
+}
+
+func NewPhysicalDisks(cfg config.GPFSAPIConfig) *Collector {
+	return newWithMode(cfg, "gpfs_api_physical_disks", modePhysical)
+}
+
+func newWithMode(cfg config.GPFSAPIConfig, name string, mode collectMode) *Collector {
 	if cfg.LatencyScale == 0 {
 		cfg.LatencyScale = 1
 	}
 	if cfg.Management.RefreshInterval.Duration == 0 {
 		cfg.Management.RefreshInterval.Duration = 5 * time.Minute
 	}
+	if cfg.Management.Timeout.Duration == 0 {
+		cfg.Management.Timeout.Duration = 20 * time.Second
+	}
 	if cfg.Quota.RefreshInterval.Duration == 0 {
 		cfg.Quota.RefreshInterval.Duration = 24 * time.Hour
+	}
+	if cfg.Quota.Timeout.Duration == 0 {
+		cfg.Quota.Timeout.Duration = 2 * time.Minute
 	}
 	if cfg.Quota.MaxEntries <= 0 {
 		cfg.Quota.MaxEntries = 100000
@@ -107,11 +150,17 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 	if cfg.RecoveryGroups.RefreshInterval.Duration == 0 {
 		cfg.RecoveryGroups.RefreshInterval.Duration = 5 * time.Minute
 	}
+	if cfg.RecoveryGroups.Timeout.Duration == 0 {
+		cfg.RecoveryGroups.Timeout.Duration = 30 * time.Second
+	}
 	if cfg.RecoveryGroups.MaxGroups <= 0 {
 		cfg.RecoveryGroups.MaxGroups = 100
 	}
 	if cfg.PhysicalDisks.RefreshInterval.Duration == 0 {
 		cfg.PhysicalDisks.RefreshInterval.Duration = 10 * time.Minute
+	}
+	if cfg.PhysicalDisks.Timeout.Duration == 0 {
+		cfg.PhysicalDisks.Timeout.Duration = 2 * time.Minute
 	}
 	if cfg.PhysicalDisks.MaxGroups <= 0 {
 		cfg.PhysicalDisks.MaxGroups = 100
@@ -168,6 +217,8 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 		})
 	}
 	c := &Collector{
+		name:         name,
+		mode:         mode,
 		instances:    instances,
 		metricNames:  cfg.MetricNames,
 		latencyScale: cfg.LatencyScale,
@@ -187,25 +238,37 @@ func New(cfg config.GPFSAPIConfig) *Collector {
 	return c
 }
 
-func (c *Collector) Name() string { return "gpfs_api" }
+func (c *Collector) Name() string { return c.name }
 
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	var out []metrics.Metric
 	var firstErr error
 	if len(c.instances) == 0 {
-		return []metrics.Metric{{Name: "gpfs_api_instances_configured", Value: 0}}, nil
+		if c.mode == modeAll || c.mode == modePerfmon {
+			return []metrics.Metric{{Name: "gpfs_api_instances_configured", Value: 0}}, nil
+		}
+		return []metrics.Metric{{Name: c.moduleScrapeMetric(), Labels: map[string]string{"cluster": ""}, Value: 0}}, nil
 	}
-	out = append(out, metrics.Metric{Name: "gpfs_api_instances_configured", Value: float64(len(c.instances))})
+	if c.mode == modeAll || c.mode == modePerfmon {
+		out = append(out, metrics.Metric{Name: "gpfs_api_instances_configured", Value: float64(len(c.instances))})
+	}
 	for _, inst := range c.instances {
 		ms, err := c.collectInstance(ctx, inst)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
-			out = append(out,
-				metrics.Metric{Name: "gpfs_api_scrape_up", Labels: map[string]string{"cluster": inst.name}, Value: 0},
-				metrics.Metric{Name: "gpfs_api_scrape_error", Labels: map[string]string{"cluster": inst.name, "reason": limitReason(err.Error())}, Value: 1},
-			)
+			if c.mode == modeAll || c.mode == modePerfmon {
+				out = append(out,
+					metrics.Metric{Name: "gpfs_api_scrape_up", Labels: map[string]string{"cluster": inst.name}, Value: 0},
+					metrics.Metric{Name: "gpfs_api_scrape_error", Labels: map[string]string{"cluster": inst.name, "reason": limitReason(err.Error())}, Value: 1},
+				)
+			} else {
+				out = append(out,
+					metrics.Metric{Name: c.moduleScrapeMetric(), Labels: map[string]string{"cluster": inst.name}, Value: 0},
+					metrics.Metric{Name: "gpfs_api_subcollector_scrape_error", Labels: map[string]string{"collector": c.name, "cluster": inst.name, "reason": limitReason(err.Error())}, Value: 1},
+				)
+			}
 			continue
 		}
 		out = append(out, ms...)
@@ -214,6 +277,21 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		return out, firstErr
 	}
 	return out, nil
+}
+
+func (c *Collector) moduleScrapeMetric() string {
+	switch c.mode {
+	case modeManagement:
+		return "gpfs_api_management_scrape_up"
+	case modeQuota:
+		return "gpfs_api_quota_scrape_up"
+	case modeRecovery:
+		return "gpfs_api_recovery_groups_scrape_up"
+	case modePhysical:
+		return "gpfs_api_pdisks_scrape_up"
+	default:
+		return "gpfs_api_scrape_up"
+	}
 }
 
 func (c *Collector) collectInstance(ctx context.Context, inst instance) ([]metrics.Metric, error) {
@@ -226,6 +304,17 @@ func (c *Collector) collectInstance(ctx context.Context, inst instance) ([]metri
 		return nil, errors.New("missing GPFS API credentials")
 	}
 
+	switch c.mode {
+	case modeManagement:
+		return c.collectManagement(ctx, inst, username, password)
+	case modeQuota:
+		return c.collectQuota(ctx, inst, username, password)
+	case modeRecovery:
+		return c.collectRecovery(ctx, inst, username, password)
+	case modePhysical:
+		return c.collectPhysicalDisks(ctx, inst, username, password)
+	}
+
 	merged := performanceData{}
 	for _, group := range inst.queryGroups {
 		pd, err := c.fetch(ctx, inst, username, password, group)
@@ -235,6 +324,9 @@ func (c *Collector) collectInstance(ctx context.Context, inst instance) ([]metri
 		merged = mergePerformanceData(merged, pd)
 	}
 	out := c.metricsForPerformanceData(inst, merged)
+	if c.mode == modePerfmon {
+		return out, nil
+	}
 	if c.management.Enabled {
 		out = append(out, c.cachedCollect(ctx, "management:"+inst.name, c.management.RefreshInterval.Duration, func() []metrics.Metric {
 			ms, _ := c.collectManagement(ctx, inst, username, password)

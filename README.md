@@ -87,7 +87,7 @@ cluster-metrics-exporter: configs/cluster.yaml
 
 ```bash
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose --diagnose-collector nvidia
-./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api,slurm_global
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api,gpfs_api_quota,slurm_global
 ```
 
 如果需要同时查看外部命令的原始输出，可以加 `--diagnose-command-output`，输出会按命令截断，避免终端刷屏：
@@ -209,7 +209,11 @@ cluster_ext_slurm_job_state{state="running"} == 1
 | --- | --- | ---: | ---: | --- | --- | --- |
 | `slurm_global` | 启用 | `1m` | `15s` | `cluster` | Slurm 全局 job/node 状态、用户、partition、资源申请 | `1m-5m` |
 | `slurm_acct` | 启用 | `5m` | `30s` | `cluster` | Slurm accounting 中完成/失败/取消/超时/OOM 等终态任务 | `5m-15m` |
-| `gpfs_api` | 默认关闭 | `30s` | `20s` | `cluster` | GPFS perfmon IO、fileset、RG、pdisk、quota 等 API 数据 | perfmon `30s-60s`；quota `12h-24h`；pdisk `5m-10m` |
+| `gpfs_api` | 默认关闭 | `30s` | `20s` | `cluster` | GPFS perfmon IO/latency | `30s-60s` |
+| `gpfs_api_management` | 随 `gpfs_api.management.enabled` | `5m` | `20s` | `cluster` | GPFS filesystem、fileset、pool 信息 | `5m-15m` |
+| `gpfs_api_recovery_groups` | 随 `gpfs_api.recovery_groups.enabled` | `5m` | `30s` | `cluster` | GPFS recovery group 容量和健康概览 | `5m-15m` |
+| `gpfs_api_physical_disks` | 随 `gpfs_api.physical_disks.enabled` | `10m` | `2m` | `cluster` | GPFS pdisk 健康、容量、IO、错误计数 | `10m-30m` |
+| `gpfs_api_quota` | 随 `gpfs_api.quota.enabled` | `24h` | `2m` | `cluster` | GPFS quota，支持 UID/GID 名称映射缓存 | `12h-24h` |
 | `services` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 systemd 服务状态 | `1m-5m` |
 | `textfile` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点 textfile 指标 | `1m-5m` |
 | `checks` | 默认关闭 | `1m` | `5s` | `slow` | 管理节点文件检测 | `1m-5m` |
@@ -271,9 +275,11 @@ sudo systemctl enable --now cluster-metrics-exporter
 /metrics/collectors/ipmi
 /metrics/collectors/slurm
 /metrics/collectors/gpfs_api
+/metrics/collectors/gpfs_api_quota
+/metrics/collectors/gpfs_api_physical_disks
 ```
 
-这些路径只读取 exporter 内存缓存，不会在 HTTP 请求路径上执行 `ipmitool`、`squeue`、`nvidia-smi` 或 GPFS API 请求。实际采集仍由 exporter 后台按各 collector 的 `interval` 更新，所以可以让 Prometheus 高频抓 `/metrics/collectors/system`，低频抓 `/metrics/collectors/ipmi`、`/metrics/collectors/gpfs_api`。
+这些路径只读取 exporter 内存缓存，不会在 HTTP 请求路径上执行 `ipmitool`、`squeue`、`nvidia-smi` 或 GPFS API 请求。实际采集仍由 exporter 后台按各 collector 的 `interval` 更新，所以可以让 Prometheus 高频抓 `/metrics/collectors/gpfs_api`，低频抓 `/metrics/collectors/gpfs_api_quota`、`/metrics/collectors/gpfs_api_physical_disks`。
 
 ## 配置总览
 
@@ -1777,11 +1783,13 @@ gpfs_api:
   management:
     enabled: true
     refresh_interval: 5m
+    timeout: 20s
     filesystems: []
     collect_filesets: true
   quota:
     enabled: false
     refresh_interval: 24h
+    timeout: 2m
     filesystems: []
     filesets:
       - home
@@ -1797,10 +1805,12 @@ gpfs_api:
   recovery_groups:
     enabled: true
     refresh_interval: 5m
+    timeout: 30s
     max_groups: 100
   physical_disks:
     enabled: false
     refresh_interval: 10m
+    timeout: 2m
     max_groups: 100
     max_disks: 2000
   identity_cache:
@@ -1827,14 +1837,19 @@ gpfs_api:
 - `query_groups`：自定义 API 查询分组。为空时会把 6 个原始指标合并成一次 API 请求；如果某些 GPFS 环境不支持合并查询，可以手动拆成多组。
 - `metric_names`：原始 perfmon 指标名映射。不同 GPFS 版本或现场模板有差异时改这里。
 - `latency_scale`：队列等待时间转换到 seconds 的倍率。默认 `1`，如果 API 返回毫秒可设为 `0.001`。
+- `gpfs_api` 只采 perfmon IO/latency；`management`、`quota`、`recovery_groups`、`physical_disks` 会注册成独立 collector，可分别配置采集间隔、timeout 和 Prometheus endpoint。
 - `management`：低频采集 `/filesystems`、`/filesystems/{fs}`、`/filesystems/{fs}/pools/{pool}` 和 fileset 列表。`filesystems` 为空时自动发现。
+- `management.timeout`：`gpfs_api_management` 单次采集超时。
 - `quota`：低频采集 quota。默认关闭，建议确认指标基数后开启。`filesets` 指定 `home` 这类 fileset；为空时采文件系统级 quota。
 - `quota.refresh_interval`：quota 缓存刷新周期，推荐 `24h`。
+- `quota.timeout`：`gpfs_api_quota` 单次采集超时，quota 用户多时建议 `2m` 或更高。
 - `quota.block_unit_bytes`：quota 返回的 block 字段单位换算到 bytes 的倍率。当前 GPFS API 中 `1073741824` 代表 1024G，所以默认按 KiB 处理，设为 `1024`。
 - `quota.max_pages`：分页最大读取页数。API 返回 `paging.next` 时会继续抓下一页，避免用户数超过 1000 时漏数据。
 - `quota.max_entries`：单次最多输出 quota 对象数量，防止用户/组过多导致指标过载。
 - `recovery_groups`：低频采集 `/gnr/recoverygroups` 和各 RG 详情，输出 RG 容量、已用、空闲、pdisk/vdisk/node 数。
-- `physical_disks`：低频采集 `/gnr/recoverygroups/{rg}/pdisks/{pdisk}`，输出底层 pdisk 健康、容量、IO、错误计数和路径状态。默认关闭，建议先用 `--diagnose-collector gpfs_api` 确认接口压力。
+- `recovery_groups.timeout`：`gpfs_api_recovery_groups` 单次采集超时。
+- `physical_disks`：低频采集 `/gnr/recoverygroups/{rg}/pdisks/{pdisk}`，输出底层 pdisk 健康、容量、IO、错误计数和路径状态。默认关闭，建议先用 `--diagnose-collector gpfs_api_physical_disks` 确认接口压力。
+- `physical_disks.timeout`：`gpfs_api_physical_disks` 单次采集超时。
 - `identity_cache`：quota 的 `USR`/`GRP` 对象名通常是 UID/GID。开启后用 `getent passwd <uid>` 或 `getent group <gid>` 解析名称，并按 TTL 缓存到本地 JSON；新 UID/GID 未命中时才查询。
 
 默认查询等价于：
@@ -1983,7 +1998,7 @@ node_ext_exporter_collector_up{collector="nvidia"} 0
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --print-metrics | grep node_ext_node_filesystem_mount
 ./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --print-metrics | grep cluster_ext_slurm
 ./dist/node-metrics-exporter-linux-amd64 --config configs/node.yaml --diagnose >/tmp/node.metrics
-./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api --diagnose-command-output
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector gpfs_api_quota --diagnose-command-output
 ```
 
 后台服务验证：
