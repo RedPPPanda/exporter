@@ -1550,21 +1550,22 @@ slurm_global:
 执行命令：
 
 ```bash
-squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R<US>%V<US>%L"
-squeue -h -t RUNNING,COMPLETING -o "%i<US>%j<US>%u<US>%T<US>%P"
+squeue -h -t RUNNING,PENDING,COMPLETING,CONFIGURING -o "%i<US>%F<US>%K<US>%j<US>%u<US>%T<US>%P<US>%D<US>%C<US>%m<US>%b<US>%M<US>%l<US>%S<US>%R<US>%V<US>%L"
+squeue -h -t RUNNING,COMPLETING -o "%i<US>%F<US>%K<US>%j<US>%u<US>%T<US>%P"
 scontrol show job -d <job_id>
 scontrol show nodes
 ```
 
-其中 `<US>` 是 ASCII Unit Separator 控制字符。扩展字段中，`%M` 是已运行时间，`%l` 是 time limit，`%S` 是开始时间，`%V` 是提交时间，`%L` 是剩余时间。collector 会先尝试扩展格式；如果现场 Slurm 版本不支持新增字段导致 `squeue` 失败，会自动回退到旧格式并继续采集基础 job/node 指标。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
+其中 `<US>` 是 ASCII Unit Separator 控制字符。扩展字段中，`%F` 是 ArrayJobId，`%K` 是 ArrayTaskId，`%M` 是已运行时间，`%l` 是 time limit，`%S` 是开始时间，`%V` 是提交时间，`%L` 是剩余时间。collector 会先尝试带数组字段的扩展格式；如果现场 Slurm 版本不支持新增字段导致 `squeue` 失败，会自动回退到旧格式并继续采集基础 job/node 指标。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
 
 采集内容：
 
 ```text
-cluster_ext_slurm_job_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",reason="node01"}
-cluster_ext_slurm_job_state{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_nodes_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
-cluster_ext_slurm_job_cpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_info{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="running",partition="gpu",reason="node01"}
+cluster_ext_slurm_job_info{job_id="153809_1",array_job_id="153809",array_task_id="1",job_name="array-task",user="alice",state="running",partition="cpu",reason="node01"}
+cluster_ext_slurm_job_state{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_nodes_requested{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="running",partition="gpu"}
+cluster_ext_slurm_job_cpus_requested{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_memory_requested_megabytes{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_gres_info{job_id="12345",job_name="train",user="alice",state="running",partition="gpu",gres="gpu:1"}
 cluster_ext_slurm_job_gpus_requested{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
@@ -1574,8 +1575,8 @@ cluster_ext_slurm_job_elapsed_seconds{job_id="12345",job_name="train",user="alic
 cluster_ext_slurm_job_time_limit_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_time_left_seconds{job_id="12345",job_name="train",user="alice",state="running",partition="gpu"}
 cluster_ext_slurm_job_queue_duration_seconds{job_id="12345",job_name="train",user="alice",state="pending",partition="gpu"}
-cluster_ext_slurm_job_node_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
-cluster_ext_slurm_job_node_cpus_allocated{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_info{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
+cluster_ext_slurm_job_node_cpus_allocated{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
 cluster_ext_slurm_job_node_memory_allocated_bytes{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
 cluster_ext_slurm_job_node_gres_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01",gres="gpu:4"}
 cluster_ext_slurm_job_node_allocation_estimated{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",node="gnode01"}
@@ -1583,7 +1584,7 @@ cluster_ext_slurm_job_node_jobs_discovered
 cluster_ext_slurm_job_node_cache_entries
 cluster_ext_slurm_job_node_cache_hits
 cluster_ext_slurm_job_node_query_failures
-cluster_ext_slurm_job_detail_info{job_id="12345",job_name="train",user="alice",account="alice",state="running",partition="gpu",command="/home/alice/run.sh",workdir="/home/alice/case1",stdout="/home/alice/slurm-12345.out",stderr="/home/alice/slurm-12345.err"}
+cluster_ext_slurm_job_detail_info{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",account="alice",state="running",partition="gpu",command="/home/alice/run.sh",workdir="/home/alice/case1",stdout="/home/alice/slurm-12345.out",stderr="/home/alice/slurm-12345.err"}
 cluster_ext_slurm_job_detail_jobs_discovered
 cluster_ext_slurm_job_detail_cache_entries
 cluster_ext_slurm_job_detail_cache_hits
@@ -1661,18 +1662,19 @@ slurm_acct:
 执行命令：
 
 ```bash
-sacct -S <start> -a --format=JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
+sacct -S <start> -a --format=JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
 ```
 
-如果现场 `sacct` 不支持 `--delimiter`，collector 会回退到 `--parsable2` 默认 `|` 分隔，并通过字段数和状态校验跳过异常行。
+如果现场 `sacct` 不支持 `ArrayJobID/ArrayTaskID` 或 `--delimiter`，collector 会回退到旧字段或 `--parsable2` 默认 `|` 分隔，并通过字段数和状态校验跳过异常行。
 
 采集内容：
 
 ```text
 cluster_ext_slurm_oom_jobs_total
-cluster_ext_slurm_oom_job_info{job_id="12345",job_name="train",user="alice",state="out_of_memory",exit_code="0:125",nodes="gnode01"}
-cluster_ext_slurm_acct_job_info{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
-cluster_ext_slurm_acct_job_submit_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_oom_job_info{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="out_of_memory",exit_code="0:125",nodes="gnode01"}
+cluster_ext_slurm_acct_job_info{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_info{job_id="153809_1",array_job_id="153809",array_task_id="1",job_name="array-task",user="alice",state="completed",exit_code="0:0",nodes="anode50",partition="cpu",req_mem="4G"}
+cluster_ext_slurm_acct_job_submit_timestamp_seconds{job_id="12345",array_job_id="",array_task_id="",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
 cluster_ext_slurm_acct_job_start_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
 cluster_ext_slurm_acct_job_end_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
 cluster_ext_slurm_acct_job_elapsed_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}

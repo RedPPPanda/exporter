@@ -36,6 +36,17 @@ type terminalJobEntry struct {
 	ExpiresAt int64             `json:"expires_at"`
 }
 
+type accountingFormat int
+
+const (
+	accountingLegacy accountingFormat = iota
+	accountingArray
+)
+
+type accountingRow struct {
+	jobID, arrayJobID, arrayTaskID, jobName, user, state, exitCode, nodes, submit, start, end, elapsed, allocCPUS, reqMem, partition string
+}
+
 func New(cfg config.SlurmAcctConfig) *Collector {
 	if cfg.Sacct == "" {
 		cfg.Sacct = "sacct"
@@ -75,7 +86,7 @@ func (c *Collector) Name() string { return "slurm_acct" }
 
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	start := sinceStart(c.since)
-	raw, splitExact, err := c.queryAccounting(ctx, start)
+	raw, splitExact, format, err := c.queryAccounting(ctx, start)
 	if err != nil {
 		return nil, err
 	}
@@ -94,24 +105,25 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		parts, ok := splitExact(line, 13)
+		parts, ok := splitExact(line, accountingExpectedFields(format))
 		if !ok {
 			badRows++
 			continue
 		}
-		jobID := cleanJobID(parts[0])
-		if jobID == "" || strings.Contains(parts[0], ".") {
+		row := parseAccountingRow(parts, format)
+		jobID := cleanJobID(row.jobID)
+		if jobID == "" || strings.Contains(row.jobID, ".") {
 			continue
 		}
 		if _, exists := c.terminalCache[jobID]; exists {
 			continue
 		}
-		state := normalizeAcctState(parts[3])
+		state := normalizeAcctState(row.state)
 		if !slurmparse.ValidState(state) {
 			badRows++
 			continue
 		}
-		exitCode := strings.TrimSpace(parts[4])
+		exitCode := strings.TrimSpace(row.exitCode)
 		oom := isOOM(state, exitCode)
 		if !oom && !c.includeStates[state] {
 			continue
@@ -120,22 +132,24 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			continue
 		}
 		labels := map[string]string{
-			"job_id":    jobID,
-			"job_name":  limitLabel(parts[1], 120),
-			"user":      limitLabel(parts[2], 80),
-			"state":     strings.ToLower(state),
-			"exit_code": exitCode,
-			"nodes":     limitLabel(parts[5], 200),
-			"partition": limitLabel(parts[12], 80),
-			"req_mem":   limitLabel(parts[11], 40),
+			"job_id":        jobID,
+			"array_job_id":  normalizeArrayJobID(jobID, row.arrayJobID, row.arrayTaskID),
+			"array_task_id": normalizeArrayTaskID(row.arrayTaskID),
+			"job_name":      limitLabel(row.jobName, 120),
+			"user":          limitLabel(row.user, 80),
+			"state":         strings.ToLower(state),
+			"exit_code":     exitCode,
+			"nodes":         limitLabel(row.nodes, 200),
+			"partition":     limitLabel(row.partition, 80),
+			"req_mem":       limitLabel(row.reqMem, 40),
 		}
 		entry := terminalJobEntry{
 			Labels:    labels,
-			Submit:    parseSlurmTimestamp(parts[6], now.Location()),
-			Start:     parseSlurmTimestamp(parts[7], now.Location()),
-			End:       parseSlurmTimestamp(parts[8], now.Location()),
-			Elapsed:   parseSlurmDuration(parts[9]),
-			AllocCPUS: parseFloat(parts[10]),
+			Submit:    parseSlurmTimestamp(row.submit, now.Location()),
+			Start:     parseSlurmTimestamp(row.start, now.Location()),
+			End:       parseSlurmTimestamp(row.end, now.Location()),
+			Elapsed:   parseSlurmDuration(row.elapsed),
+			AllocCPUS: parseFloat(row.allocCPUS),
 			OOM:       oom,
 			ExpiresAt: now.Add(c.terminalCacheTTL).Unix(),
 		}
@@ -156,15 +170,65 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	return out, nil
 }
 
-func (c *Collector) queryAccounting(ctx context.Context, start string) (string, func(string, int) ([]string, bool), error) {
-	fields := "JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
-	args := []string{"-S", start, "-a", "--format=" + fields, "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
+func (c *Collector) queryAccounting(ctx context.Context, start string) (string, func(string, int) ([]string, bool), accountingFormat, error) {
+	arrayFields := "JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
+	args := []string{"-S", start, "-a", "--format=" + arrayFields, "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
 	raw, err := collector.RunCommand(ctx, c.sacct, args...)
 	if err == nil {
-		return raw, slurmparse.SplitExact, nil
+		return raw, slurmparse.SplitExact, accountingArray, nil
+	}
+	raw, err = collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format="+arrayFields, "--parsable2", "--noheader")
+	if err == nil {
+		return raw, slurmparse.SplitPipeExact, accountingArray, nil
+	}
+
+	fields := "JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
+	args = []string{"-S", start, "-a", "--format=" + fields, "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
+	raw, err = collector.RunCommand(ctx, c.sacct, args...)
+	if err == nil {
+		return raw, slurmparse.SplitExact, accountingLegacy, nil
 	}
 	raw, err = collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format="+fields, "--parsable2", "--noheader")
-	return raw, slurmparse.SplitPipeExact, err
+	return raw, slurmparse.SplitPipeExact, accountingLegacy, err
+}
+
+func accountingExpectedFields(format accountingFormat) int {
+	if format == accountingArray {
+		return 15
+	}
+	return 13
+}
+
+func parseAccountingRow(parts []string, format accountingFormat) accountingRow {
+	if format == accountingArray {
+		return accountingRow{
+			jobID: parts[0], arrayJobID: parts[1], arrayTaskID: parts[2], jobName: parts[3], user: parts[4], state: parts[5], exitCode: parts[6],
+			nodes: parts[7], submit: parts[8], start: parts[9], end: parts[10], elapsed: parts[11], allocCPUS: parts[12], reqMem: parts[13], partition: parts[14],
+		}
+	}
+	return accountingRow{
+		jobID: parts[0], jobName: parts[1], user: parts[2], state: parts[3], exitCode: parts[4],
+		nodes: parts[5], submit: parts[6], start: parts[7], end: parts[8], elapsed: parts[9], allocCPUS: parts[10], reqMem: parts[11], partition: parts[12],
+	}
+}
+
+func normalizeArrayJobID(jobID, arrayJobID, arrayTaskID string) string {
+	arrayJobID = strings.TrimSpace(arrayJobID)
+	arrayTaskID = normalizeArrayTaskID(arrayTaskID)
+	if arrayJobID == "" || arrayTaskID == "" || arrayJobID == jobID {
+		return ""
+	}
+	return arrayJobID
+}
+
+func normalizeArrayTaskID(arrayTaskID string) string {
+	arrayTaskID = strings.TrimSpace(arrayTaskID)
+	switch strings.ToUpper(arrayTaskID) {
+	case "", "N/A", "NO_VAL", "NULL", "(NULL)":
+		return ""
+	default:
+		return arrayTaskID
+	}
 }
 
 func isOOM(state, exitCode string) bool {

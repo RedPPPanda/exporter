@@ -63,7 +63,22 @@ type jobRawCacheEntry struct {
 }
 
 type jobSummary struct {
-	id, name, user, state, partition string
+	id, arrayJobID, arrayTaskID, name, user, state, partition string
+}
+
+type jobListFormat int
+
+const (
+	jobListFallback jobListFormat = iota
+	jobListExtended
+	jobListArrayExtended
+)
+
+type jobListEntry struct {
+	id, arrayJobID, arrayTaskID, name, user, state, partition string
+	nodes, cpus, memory, gres, elapsed, timeLimit, start      string
+	reason, submit, timeLeft                                  string
+	extended                                                  bool
 }
 
 func New(cfg config.SlurmGlobalConfig) *Collector {
@@ -173,27 +188,34 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
-	raw, extended, err := c.queryJobs(ctx)
+	raw, format, err := c.queryJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return c.parseJobs(raw, extended), nil
+	return c.parseJobs(raw, format), nil
 }
 
-func (c *Collector) queryJobs(ctx context.Context) (string, bool, error) {
-	extendedFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
-	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", extendedFormat}
+func (c *Collector) queryJobs(ctx context.Context) (string, jobListFormat, error) {
+	arrayExtendedFormat := slurmparse.Format("%i", "%F", "%K", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
+	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", arrayExtendedFormat}
 	raw, err := collector.RunCommand(ctx, c.squeue, args...)
 	if err == nil {
-		return raw, true, nil
+		return raw, jobListArrayExtended, nil
+	}
+
+	extendedFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
+	args = []string{"-h", "-t", strings.Join(c.states, ","), "-o", extendedFormat}
+	raw, err = collector.RunCommand(ctx, c.squeue, args...)
+	if err == nil {
+		return raw, jobListExtended, nil
 	}
 
 	fallbackFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
 	raw, fallbackErr := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", fallbackFormat)
-	return raw, false, fallbackErr
+	return raw, jobListFallback, fallbackErr
 }
 
-func (c *Collector) parseJobs(raw string, extended bool) []metrics.Metric {
+func (c *Collector) parseJobs(raw string, format jobListFormat) []metrics.Metric {
 	counts := map[string]int{}
 	var out []metrics.Metric
 	badRows := 0
@@ -203,47 +225,48 @@ func (c *Collector) parseJobs(raw string, extended bool) []metrics.Metric {
 		if line == "" {
 			continue
 		}
-		expectedFields := 13
-		if extended {
-			expectedFields = 15
-		}
+		expectedFields := jobListExpectedFields(format)
 		parts, ok := slurmparse.SplitExact(line, expectedFields)
 		if !ok {
 			badRows++
 			continue
 		}
-		jobID := parts[0]
-		jobName := parts[1]
-		user := parts[2]
-		if !slurmparse.ValidState(parts[3]) {
+		row := parseJobListEntry(parts, format)
+		if !slurmparse.ValidState(row.state) {
 			badRows++
 			continue
 		}
-		state := normalizeState(parts[3])
-		partition := parts[4]
-		reason := parts[12]
-		if jobID == "" {
+		state := normalizeState(row.state)
+		if row.id == "" {
 			badRows++
 			continue
 		}
-		labels := map[string]string{"job_id": jobID, "job_name": jobName, "user": user, "state": state, "partition": partition}
+		labels := jobLabels(jobSummary{
+			id:          row.id,
+			arrayJobID:  row.arrayJobID,
+			arrayTaskID: row.arrayTaskID,
+			name:        row.name,
+			user:        row.user,
+			state:       state,
+			partition:   row.partition,
+		})
 		out = append(out,
-			metrics.Metric{Name: "slurm_job_info", Labels: merge(labels, map[string]string{"reason": reason}), Value: 1},
+			metrics.Metric{Name: "slurm_job_info", Labels: merge(labels, map[string]string{"reason": row.reason}), Value: 1},
 			metrics.Metric{Name: "slurm_job_state", Labels: labels, Value: 1},
 		)
-		out = appendFloat(out, "slurm_job_nodes_requested", parts[5], labels)
-		out = appendFloat(out, "slurm_job_cpus_requested", parts[6], labels)
-		appendJobTimeMetrics(&out, labels, state, parts, extended, now)
-		if mem := parseMemoryMB(parts[7]); mem >= 0 {
+		out = appendFloat(out, "slurm_job_nodes_requested", row.nodes, labels)
+		out = appendFloat(out, "slurm_job_cpus_requested", row.cpus, labels)
+		appendJobTimeMetrics(&out, labels, state, row, now)
+		if mem := parseMemoryMB(row.memory); mem >= 0 {
 			out = append(out, metrics.Metric{Name: "slurm_job_memory_requested_megabytes", Labels: labels, Value: mem})
 		}
-		if gres := strings.TrimSpace(parts[8]); gres != "" && gres != "N/A" {
+		if gres := strings.TrimSpace(row.gres); gres != "" && gres != "N/A" {
 			out = append(out, metrics.Metric{Name: "slurm_job_gres_info", Labels: merge(labels, map[string]string{"gres": gres}), Value: 1})
 			if gpus := slurmparse.ParseGPUCount(gres); gpus > 0 {
 				out = append(out, metrics.Metric{Name: "slurm_job_gpus_requested", Labels: labels, Value: gpus})
 			}
 		}
-		counts[state+"\xff"+partition]++
+		counts[state+"\xff"+row.partition]++
 	}
 	out = append(out, metrics.Metric{Name: "slurm_job_parse_bad_rows_total", Value: float64(badRows)})
 	for key, count := range counts {
@@ -251,6 +274,37 @@ func (c *Collector) parseJobs(raw string, extended bool) []metrics.Metric {
 		out = append(out, metrics.Metric{Name: "slurm_jobs", Labels: map[string]string{"state": parts[0], "partition": parts[1]}, Value: float64(count)})
 	}
 	return out
+}
+
+func jobListExpectedFields(format jobListFormat) int {
+	switch format {
+	case jobListArrayExtended:
+		return 17
+	case jobListExtended:
+		return 15
+	default:
+		return 13
+	}
+}
+
+func parseJobListEntry(parts []string, format jobListFormat) jobListEntry {
+	if format == jobListArrayExtended {
+		return jobListEntry{
+			id: parts[0], arrayJobID: normalizeArrayJobID(parts[0], parts[1], parts[2]), arrayTaskID: normalizeArrayTaskID(parts[2]),
+			name: parts[3], user: parts[4], state: parts[5], partition: parts[6], nodes: parts[7], cpus: parts[8], memory: parts[9], gres: parts[10],
+			elapsed: parts[11], timeLimit: parts[12], start: parts[13], reason: parts[14], submit: parts[15], timeLeft: parts[16], extended: true,
+		}
+	}
+	entry := jobListEntry{
+		id: parts[0], name: parts[1], user: parts[2], state: parts[3], partition: parts[4], nodes: parts[5], cpus: parts[6], memory: parts[7], gres: parts[8],
+		elapsed: parts[9], timeLimit: parts[10], start: parts[11], reason: parts[12],
+	}
+	if format == jobListExtended {
+		entry.submit = parts[13]
+		entry.timeLeft = parts[14]
+		entry.extended = true
+	}
+	return entry
 }
 
 func (c *Collector) collectNodes(ctx context.Context) ([]metrics.Metric, error) {
@@ -350,44 +404,28 @@ func (c *Collector) collectJobNodes(ctx context.Context) ([]metrics.Metric, erro
 }
 
 func (c *Collector) runningJobs(ctx context.Context) ([]jobSummary, error) {
-	format := slurmparse.Format("%i", "%j", "%u", "%T", "%P")
+	format := slurmparse.Format("%i", "%F", "%K", "%j", "%u", "%T", "%P")
 	raw, err := collector.RunCommand(ctx, c.squeue, "-h", "-t", "RUNNING,COMPLETING", "-o", format)
 	if err != nil {
-		return nil, err
+		format = slurmparse.Format("%i", "%j", "%u", "%T", "%P")
+		raw, err = collector.RunCommand(ctx, c.squeue, "-h", "-t", "RUNNING,COMPLETING", "-o", format)
+		return parseJobSummaries(raw, false), err
 	}
-	var jobs []jobSummary
-	seen := map[string]bool{}
-	for _, line := range strings.Split(raw, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		parts, ok := slurmparse.SplitExact(line, 5)
-		if !ok || parts[0] == "" || seen[parts[0]] {
-			continue
-		}
-		seen[parts[0]] = true
-		jobs = append(jobs, jobSummary{
-			id:        parts[0],
-			name:      parts[1],
-			user:      parts[2],
-			state:     normalizeState(parts[3]),
-			partition: parts[4],
-		})
-	}
-	return jobs, nil
+	return parseJobSummaries(raw, true), nil
 }
 
 func (c *Collector) detailJobs(ctx context.Context) ([]jobSummary, error) {
-	format := slurmparse.Format("%i", "%j", "%u", "%T", "%P")
+	format := slurmparse.Format("%i", "%F", "%K", "%j", "%u", "%T", "%P")
 	raw, err := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", format)
 	if err != nil {
-		return nil, err
+		format = slurmparse.Format("%i", "%j", "%u", "%T", "%P")
+		raw, err = collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", format)
+		return parseJobSummaries(raw, false), err
 	}
-	return parseJobSummaries(raw), nil
+	return parseJobSummaries(raw, true), nil
 }
 
-func parseJobSummaries(raw string) []jobSummary {
+func parseJobSummaries(raw string, hasArrayFields bool) []jobSummary {
 	var jobs []jobSummary
 	seen := map[string]bool{}
 	for _, line := range strings.Split(raw, "\n") {
@@ -395,11 +433,27 @@ func parseJobSummaries(raw string) []jobSummary {
 		if line == "" {
 			continue
 		}
-		parts, ok := slurmparse.SplitExact(line, 5)
+		expectedFields := 5
+		if hasArrayFields {
+			expectedFields = 7
+		}
+		parts, ok := slurmparse.SplitExact(line, expectedFields)
 		if !ok || parts[0] == "" || seen[parts[0]] {
 			continue
 		}
 		seen[parts[0]] = true
+		if hasArrayFields {
+			jobs = append(jobs, jobSummary{
+				id:          parts[0],
+				arrayJobID:  normalizeArrayJobID(parts[0], parts[1], parts[2]),
+				arrayTaskID: normalizeArrayTaskID(parts[2]),
+				name:        parts[3],
+				user:        parts[4],
+				state:       normalizeState(parts[5]),
+				partition:   parts[6],
+			})
+			continue
+		}
 		jobs = append(jobs, jobSummary{
 			id:        parts[0],
 			name:      parts[1],
@@ -536,23 +590,19 @@ func (c *Collector) getJobDetailRaw(ctx context.Context, jobID string, successTT
 func (c *Collector) parseJobDetailInfo(raw string, fallback jobSummary) []metrics.Metric {
 	fields := parseKV(strings.Join(strings.Fields(raw), " "))
 	job := jobSummary{
-		id:        firstNonEmpty(fields["JobId"], fallback.id),
-		name:      firstNonEmpty(fields["JobName"], fallback.name),
-		user:      parseUserName(firstNonEmpty(fields["UserId"], fallback.user)),
-		state:     normalizeState(firstNonEmpty(fields["JobState"], fallback.state)),
-		partition: firstNonEmpty(fields["Partition"], fallback.partition),
+		id:          firstNonEmpty(fields["JobId"], fallback.id),
+		arrayJobID:  firstNonEmpty(normalizeArrayJobID(firstNonEmpty(fields["JobId"], fallback.id), fields["ArrayJobId"], fields["ArrayTaskId"]), fallback.arrayJobID),
+		arrayTaskID: firstNonEmpty(normalizeArrayTaskID(fields["ArrayTaskId"]), fallback.arrayTaskID),
+		name:        firstNonEmpty(fields["JobName"], fallback.name),
+		user:        parseUserName(firstNonEmpty(fields["UserId"], fallback.user)),
+		state:       normalizeState(firstNonEmpty(fields["JobState"], fallback.state)),
+		partition:   firstNonEmpty(fields["Partition"], fallback.partition),
 	}
 	if job.id == "" {
 		return nil
 	}
-	labels := map[string]string{
-		"job_id":    job.id,
-		"job_name":  job.name,
-		"user":      job.user,
-		"account":   cleanNull(fields["Account"]),
-		"state":     job.state,
-		"partition": job.partition,
-	}
+	labels := jobLabels(job)
+	labels["account"] = cleanNull(fields["Account"])
 	pathValues := map[string]string{
 		"command": fields["Command"],
 		"workdir": fields["WorkDir"],
@@ -572,11 +622,13 @@ func parseJobNodeDetail(raw string, fallback jobSummary) []metrics.Metric {
 	stanza := strings.Join(strings.Fields(raw), " ")
 	fields := parseKV(stanza)
 	job := jobSummary{
-		id:        firstNonEmpty(fields["JobId"], fallback.id),
-		name:      firstNonEmpty(fields["JobName"], fallback.name),
-		user:      parseUserName(firstNonEmpty(fields["UserId"], fallback.user)),
-		state:     normalizeState(firstNonEmpty(fields["JobState"], fallback.state)),
-		partition: firstNonEmpty(fields["Partition"], fallback.partition),
+		id:          firstNonEmpty(fields["JobId"], fallback.id),
+		arrayJobID:  firstNonEmpty(normalizeArrayJobID(firstNonEmpty(fields["JobId"], fallback.id), fields["ArrayJobId"], fields["ArrayTaskId"]), fallback.arrayJobID),
+		arrayTaskID: firstNonEmpty(normalizeArrayTaskID(fields["ArrayTaskId"]), fallback.arrayTaskID),
+		name:        firstNonEmpty(fields["JobName"], fallback.name),
+		user:        parseUserName(firstNonEmpty(fields["UserId"], fallback.user)),
+		state:       normalizeState(firstNonEmpty(fields["JobState"], fallback.state)),
+		partition:   firstNonEmpty(fields["Partition"], fallback.partition),
 	}
 	account := cleanNull(fields["Account"])
 	allocations := parseNodeAllocations(raw)
@@ -588,15 +640,9 @@ func parseJobNodeDetail(raw string, fallback jobSummary) []metrics.Metric {
 		if alloc.node == "" {
 			continue
 		}
-		labels := map[string]string{
-			"job_id":    job.id,
-			"job_name":  job.name,
-			"user":      job.user,
-			"account":   account,
-			"partition": job.partition,
-			"state":     job.state,
-			"node":      alloc.node,
-		}
+		labels := jobLabels(job)
+		labels["account"] = account
+		labels["node"] = alloc.node
 		out = append(out, metrics.Metric{Name: "slurm_job_node_info", Labels: labels, Value: 1})
 		if alloc.cpus >= 0 {
 			out = append(out, metrics.Metric{Name: "slurm_job_node_cpus_allocated", Labels: labels, Value: alloc.cpus})
@@ -894,23 +940,57 @@ func parseMemoryMB(raw string) float64 {
 	return value * multiplier
 }
 
-func appendJobTimeMetrics(out *[]metrics.Metric, labels map[string]string, state string, parts []string, extended bool, now time.Time) {
-	elapsed := parseSlurmDuration(parts[9])
+func jobLabels(job jobSummary) map[string]string {
+	return map[string]string{
+		"job_id":        job.id,
+		"array_job_id":  job.arrayJobID,
+		"array_task_id": job.arrayTaskID,
+		"job_name":      job.name,
+		"user":          job.user,
+		"state":         job.state,
+		"partition":     job.partition,
+	}
+}
+
+func normalizeArrayJobID(jobID, arrayJobID, arrayTaskID string) string {
+	arrayJobID = cleanNull(arrayJobID)
+	arrayTaskID = normalizeArrayTaskID(arrayTaskID)
+	if arrayJobID == "" || arrayTaskID == "" {
+		return ""
+	}
+	if arrayJobID == jobID {
+		return ""
+	}
+	return arrayJobID
+}
+
+func normalizeArrayTaskID(arrayTaskID string) string {
+	arrayTaskID = cleanNull(arrayTaskID)
+	switch strings.ToUpper(strings.TrimSpace(arrayTaskID)) {
+	case "", "N/A", "NO_VAL", "NULL", "(NULL)":
+		return ""
+	default:
+		return strings.TrimSpace(arrayTaskID)
+	}
+}
+
+func appendJobTimeMetrics(out *[]metrics.Metric, labels map[string]string, state string, row jobListEntry, now time.Time) {
+	elapsed := parseSlurmDuration(row.elapsed)
 	if elapsed >= 0 {
 		*out = append(*out, metrics.Metric{Name: "slurm_job_elapsed_seconds", Labels: labels, Value: elapsed})
 	}
-	timeLimit := parseSlurmDuration(parts[10])
+	timeLimit := parseSlurmDuration(row.timeLimit)
 	if timeLimit >= 0 {
 		*out = append(*out, metrics.Metric{Name: "slurm_job_time_limit_seconds", Labels: labels, Value: timeLimit})
 	}
-	startTS := parseSlurmTimestamp(parts[11], now.Location())
+	startTS := parseSlurmTimestamp(row.start, now.Location())
 	if startTS > 0 {
 		*out = append(*out, metrics.Metric{Name: "slurm_job_start_timestamp_seconds", Labels: labels, Value: startTS})
 	}
-	if !extended {
+	if !row.extended {
 		return
 	}
-	submitTS := parseSlurmTimestamp(parts[13], now.Location())
+	submitTS := parseSlurmTimestamp(row.submit, now.Location())
 	if submitTS > 0 {
 		*out = append(*out, metrics.Metric{Name: "slurm_job_submit_timestamp_seconds", Labels: labels, Value: submitTS})
 		if state == "pending" {
@@ -921,7 +1001,7 @@ func appendJobTimeMetrics(out *[]metrics.Metric, labels map[string]string, state
 			*out = append(*out, metrics.Metric{Name: "slurm_job_queue_duration_seconds", Labels: labels, Value: startTS - submitTS})
 		}
 	}
-	timeLeft := parseSlurmDuration(parts[14])
+	timeLeft := parseSlurmDuration(row.timeLeft)
 	if timeLeft >= 0 {
 		*out = append(*out, metrics.Metric{Name: "slurm_job_time_left_seconds", Labels: labels, Value: timeLeft})
 	}

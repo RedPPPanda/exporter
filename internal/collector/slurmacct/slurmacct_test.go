@@ -80,6 +80,22 @@ func TestTerminalMetricsLocked(t *testing.T) {
 	assertScalar(t, out, "slurm_oom_jobs_total", 1)
 }
 
+func TestParseAccountingRowArrayLabels(t *testing.T) {
+	parts := []string{
+		"153809_1", "153809", "1", "active-phase", "huhn4", "COMPLETED", "0:0", "anode50",
+		"2026-06-09T09:55:00", "2026-06-09T10:00:00", "2026-06-09T11:00:00", "01:00:00", "24", "4G", "cpu",
+	}
+	row := parseAccountingRow(parts, accountingArray)
+	labels := map[string]string{
+		"job_id":        cleanJobID(row.jobID),
+		"array_job_id":  normalizeArrayJobID(cleanJobID(row.jobID), row.arrayJobID, row.arrayTaskID),
+		"array_task_id": normalizeArrayTaskID(row.arrayTaskID),
+	}
+	if labels["job_id"] != "153809_1" || labels["array_job_id"] != "153809" || labels["array_task_id"] != "1" {
+		t.Fatalf("array labels = %#v", labels)
+	}
+}
+
 func assertMetric(t *testing.T, ms []metrics.Metric, name, jobID string) {
 	t.Helper()
 	for _, m := range ms {

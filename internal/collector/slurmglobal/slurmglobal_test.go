@@ -42,7 +42,7 @@ func TestParseJobsExtendedTimeMetrics(t *testing.T) {
 		"01:02:03", "02:00:00", "2026-05-25T10:00:00", "gnode01", "2026-05-25T09:30:00", "00:57:57",
 	)
 	c := Collector{}
-	out := c.parseJobs(line, true)
+	out := c.parseJobs(line, jobListExtended)
 
 	assertMetric(t, out, "slurm_job_elapsed_seconds", 3723)
 	assertMetric(t, out, "slurm_job_time_limit_seconds", 7200)
@@ -50,6 +50,19 @@ func TestParseJobsExtendedTimeMetrics(t *testing.T) {
 	assertMetric(t, out, "slurm_job_submit_timestamp_seconds", float64(time.Date(2026, 5, 25, 9, 30, 0, 0, time.Local).Unix()))
 	assertMetric(t, out, "slurm_job_start_timestamp_seconds", float64(time.Date(2026, 5, 25, 10, 0, 0, 0, time.Local).Unix()))
 	assertMetric(t, out, "slurm_job_queue_duration_seconds", 1800)
+}
+
+func TestParseJobsArrayLabels(t *testing.T) {
+	line := slurmparse.Format(
+		"153809_1", "153809", "1", "active-phase", "huhn4", "RUNNING", "cpu", "1", "24", "4G", "N/A",
+		"00:10:00", "01:00:00", "2026-06-09T10:00:00", "anode50", "2026-06-09T09:55:00", "00:50:00",
+	)
+	c := Collector{}
+	out := c.parseJobs(line, jobListArrayExtended)
+
+	assertLabel(t, out, "slurm_job_info", "job_id", "153809_1")
+	assertLabel(t, out, "slurm_job_info", "array_job_id", "153809")
+	assertLabel(t, out, "slurm_job_info", "array_task_id", "1")
 }
 
 func TestParseJobNodeDetail(t *testing.T) {
@@ -70,6 +83,18 @@ func TestParseJobNodeDetail(t *testing.T) {
 	assertLabel(t, out, "slurm_job_node_info", "node", "fnode02")
 	assertLabel(t, out, "slurm_job_node_info", "user", "lixx")
 	assertLabel(t, out, "slurm_job_node_info", "account", "lixx")
+}
+
+func TestParseJobNodeDetailArrayLabels(t *testing.T) {
+	raw := `JobId=153809_1 ArrayJobId=153809 ArrayTaskId=1 JobName=active-phase
+   UserId=huhn4(1234) Account=huhn4 JobState=RUNNING Partition=cpu
+   NodeList=anode50 NumCPUs=24
+     Nodes=anode50 CPU_IDs=58-59,170-191 Mem=0 GRES=
+`
+	out := parseJobNodeDetail(raw, jobSummary{})
+	assertMetric(t, out, "slurm_job_node_cpus_allocated", 24)
+	assertLabel(t, out, "slurm_job_node_info", "array_job_id", "153809")
+	assertLabel(t, out, "slurm_job_node_info", "array_task_id", "1")
 }
 
 func TestParseJobNodeDetailEstimatesFromNodeList(t *testing.T) {
