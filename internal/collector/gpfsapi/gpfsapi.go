@@ -536,32 +536,32 @@ func (c *Collector) collectManagement(ctx context.Context, inst instance, userna
 		var detail filesystemsResponse
 		if err := c.fetchAPI(ctx, inst, username, password, "/filesystems/"+url.PathEscape(fs), &detail); err != nil {
 			out = append(out, metrics.Metric{Name: "gpfs_api_filesystem_scrape_up", Labels: map[string]string{"cluster": inst.name, "filesystem": fs}, Value: 0})
-			continue
-		}
-		for _, entry := range detail.Filesystems {
-			labels := map[string]string{"cluster": inst.name, "filesystem": entry.Name}
-			infoLabels := mergeLabels(labels, map[string]string{"version": entry.Version, "type": entry.Type, "mountpoint": entry.Mount.MountPoint})
-			out = append(out,
-				metrics.Metric{Name: "gpfs_api_filesystem_scrape_up", Labels: labels, Value: 1},
-				metrics.Metric{Name: "gpfs_api_filesystem_info", Labels: infoLabels, Value: 1},
-				metrics.Metric{Name: "gpfs_api_filesystem_mounted", Labels: mergeLabels(labels, map[string]string{"mountpoint": entry.Mount.MountPoint, "status": entry.Mount.Status}), Value: boolFloat(strings.EqualFold(entry.Mount.Status, "mounted"))},
-				metrics.Metric{Name: "gpfs_api_filesystem_readonly", Labels: labels, Value: boolFloat(entry.Mount.ReadOnly)},
-				metrics.Metric{Name: "gpfs_api_filesystem_block_size_bytes", Labels: labels, Value: float64(entry.Block.BlockSize)},
-				metrics.Metric{Name: "gpfs_api_filesystem_nodes_configured", Labels: labels, Value: float64(entry.Settings.NumNodes)},
-				metrics.Metric{Name: "gpfs_api_filesystem_inodes_max", Labels: labels, Value: float64(entry.Settings.MaxNumberOfInodes)},
-				metrics.Metric{Name: "gpfs_api_filesystem_disks", Labels: labels, Value: float64(countSemicolonList(entry.Block.Disks))},
-				metrics.Metric{Name: "gpfs_api_filesystem_pools", Labels: labels, Value: float64(countSemicolonList(entry.Block.Pools))},
-				metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "readwrite"}), Value: float64(len(entry.Mount.NodesMountedReadWrite))},
-				metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "readonly"}), Value: float64(len(entry.Mount.NodesMountedReadOnly))},
-				metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "internal"}), Value: float64(len(entry.Mount.NodesMountedInternally))},
-				metrics.Metric{Name: "gpfs_api_filesystem_filesetdf_enabled", Labels: labels, Value: boolFloat(entry.Quota.FilesetDFEnabled)},
-				metrics.Metric{Name: "gpfs_api_filesystem_perfileset_quotas", Labels: labels, Value: boolFloat(entry.Quota.PerFilesetQuotas)},
-			)
-			for _, typ := range []string{"user", "group", "fileset"} {
+		} else {
+			for _, entry := range detail.Filesystems {
+				labels := map[string]string{"cluster": inst.name, "filesystem": entry.Name}
+				infoLabels := mergeLabels(labels, map[string]string{"version": entry.Version, "type": entry.Type, "mountpoint": entry.Mount.MountPoint})
 				out = append(out,
-					metrics.Metric{Name: "gpfs_api_filesystem_quota_accounting_enabled", Labels: mergeLabels(labels, map[string]string{"type": typ}), Value: boolFloat(hasSemicolonValue(entry.Quota.QuotasAccountingEnabled, typ))},
-					metrics.Metric{Name: "gpfs_api_filesystem_quota_enforced", Labels: mergeLabels(labels, map[string]string{"type": typ}), Value: boolFloat(hasSemicolonValue(entry.Quota.QuotasEnforced, typ))},
+					metrics.Metric{Name: "gpfs_api_filesystem_scrape_up", Labels: labels, Value: 1},
+					metrics.Metric{Name: "gpfs_api_filesystem_info", Labels: infoLabels, Value: 1},
+					metrics.Metric{Name: "gpfs_api_filesystem_mounted", Labels: mergeLabels(labels, map[string]string{"mountpoint": entry.Mount.MountPoint, "status": entry.Mount.Status}), Value: boolFloat(strings.EqualFold(entry.Mount.Status, "mounted"))},
+					metrics.Metric{Name: "gpfs_api_filesystem_readonly", Labels: labels, Value: boolFloat(entry.Mount.ReadOnly)},
+					metrics.Metric{Name: "gpfs_api_filesystem_block_size_bytes", Labels: labels, Value: float64(entry.Block.BlockSize)},
+					metrics.Metric{Name: "gpfs_api_filesystem_nodes_configured", Labels: labels, Value: float64(entry.Settings.NumNodes)},
+					metrics.Metric{Name: "gpfs_api_filesystem_inodes_max", Labels: labels, Value: float64(entry.Settings.MaxNumberOfInodes)},
+					metrics.Metric{Name: "gpfs_api_filesystem_disks", Labels: labels, Value: float64(countSemicolonList(entry.Block.Disks))},
+					metrics.Metric{Name: "gpfs_api_filesystem_pools", Labels: labels, Value: float64(countSemicolonList(entry.Block.Pools))},
+					metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "readwrite"}), Value: float64(len(entry.Mount.NodesMountedReadWrite))},
+					metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "readonly"}), Value: float64(len(entry.Mount.NodesMountedReadOnly))},
+					metrics.Metric{Name: "gpfs_api_filesystem_mounted_nodes", Labels: mergeLabels(labels, map[string]string{"mode": "internal"}), Value: float64(len(entry.Mount.NodesMountedInternally))},
+					metrics.Metric{Name: "gpfs_api_filesystem_filesetdf_enabled", Labels: labels, Value: boolFloat(entry.Quota.FilesetDFEnabled)},
+					metrics.Metric{Name: "gpfs_api_filesystem_perfileset_quotas", Labels: labels, Value: boolFloat(entry.Quota.PerFilesetQuotas)},
 				)
+				for _, typ := range []string{"user", "group", "fileset"} {
+					out = append(out,
+						metrics.Metric{Name: "gpfs_api_filesystem_quota_accounting_enabled", Labels: mergeLabels(labels, map[string]string{"type": typ}), Value: boolFloat(hasSemicolonValue(entry.Quota.QuotasAccountingEnabled, typ))},
+						metrics.Metric{Name: "gpfs_api_filesystem_quota_enforced", Labels: mergeLabels(labels, map[string]string{"type": typ}), Value: boolFloat(hasSemicolonValue(entry.Quota.QuotasEnforced, typ))},
+					)
+				}
 			}
 		}
 		if c.management.CollectFilesets {
