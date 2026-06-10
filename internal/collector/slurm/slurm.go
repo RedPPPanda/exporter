@@ -36,6 +36,7 @@ type schedulerSnapshot struct {
 	fields          map[string]string
 	runningJobUsers map[string]string
 	runningKnown    bool
+	runningJobCount int
 	at              time.Time
 }
 
@@ -55,11 +56,26 @@ type jobAgg struct {
 	readBytes  float64
 	writeBytes float64
 	cpuSeconds float64
+	identity   slurmProcessIdentity
 }
 
 type discoveredJob struct {
 	pids        map[int]bool
 	memoryBytes float64
+	identity    slurmProcessIdentity
+}
+
+type slurmProcessIdentity struct {
+	JobID       string
+	ArrayJobID  string
+	ArrayTaskID string
+}
+
+func (id slurmProcessIdentity) arrayDisplayID() string {
+	if id.ArrayJobID == "" || id.ArrayTaskID == "" || strings.EqualFold(id.ArrayTaskID, "N/A") {
+		return ""
+	}
+	return id.ArrayJobID + "_" + id.ArrayTaskID
 }
 
 func New(cfg config.SlurmConfig) *Collector {
@@ -162,7 +178,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	runningJobUsers := snapshot.runningJobUsers
 	runningJobsKnown := snapshot.runningKnown
 	if runningJobsKnown {
-		ms = append(ms, metrics.Metric{Name: "slurm_node_jobs_running", Labels: labels, Value: float64(len(runningJobUsers))})
+		ms = append(ms, metrics.Metric{Name: "slurm_node_jobs_running", Labels: labels, Value: float64(snapshot.runningJobCount)})
 		c.refreshJobUsersFromMap(runningJobUsers)
 	}
 	if c.collectProcesses {
@@ -191,9 +207,11 @@ func (c *Collector) schedulerSnapshot(ctx context.Context, node string) (schedul
 	if jobs, err := c.runningJobUsers(ctx, node); err == nil {
 		snap.runningJobUsers = jobs
 		snap.runningKnown = true
+		snap.runningJobCount = len(jobs)
 	} else if c.schedulerCache.fields != nil {
 		snap.runningJobUsers = c.schedulerCache.runningJobUsers
 		snap.runningKnown = c.schedulerCache.runningKnown
+		snap.runningJobCount = c.schedulerCache.runningJobCount
 	}
 	c.schedulerCache = snap
 	return snap, nil
@@ -263,8 +281,9 @@ func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[str
 	staleEmptyJobs := 0
 	out = append(out, metrics.Metric{Name: "slurm_job_process_discovery_jobs", Labels: map[string]string{"method": method}, Value: float64(len(discovered))})
 	for jobID, job := range discovered {
+		c.enrichDiscoveredJobIdentity(jobID, job)
 		if runningJobsKnown {
-			if _, running := runningJobs[jobID]; !running {
+			if !jobIsRunning(jobID, job.identity, runningJobs) {
 				staleJobs++
 				if len(job.pids) == 0 && job.memoryBytes <= 0 {
 					staleEmptyJobs++
@@ -273,9 +292,9 @@ func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[str
 				if len(job.pids) > 0 {
 					staleJobsWithProcesses++
 				}
-				staleLabels := map[string]string{"job_id": jobID}
+				staleLabels := jobLabels(jobID, job.identity)
 				if c.includeUserLabel {
-					staleLabels["user"] = c.resolveJobUser(ctx, jobID, "")
+					staleLabels["user"] = c.resolveJobUserWithAliases(ctx, jobID, []string{job.identity.arrayDisplayID(), job.identity.ArrayJobID}, "")
 				}
 				out = append(out,
 					metrics.Metric{Name: "slurm_job_stale_info", Labels: staleLabels, Value: 1},
@@ -290,10 +309,11 @@ func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[str
 		if _, ok := jobs[jobID]; !ok {
 			jobs[jobID] = &jobAgg{}
 		}
+		jobs[jobID].identity = job.identity
 		if job.memoryBytes >= 0 {
-			labels := map[string]string{"job_id": jobID}
+			labels := jobLabels(jobID, job.identity)
 			if c.includeUserLabel {
-				labels["user"] = c.resolveJobUser(ctx, jobID, "")
+				labels["user"] = c.resolveJobUserWithAliases(ctx, jobID, []string{job.identity.arrayDisplayID(), job.identity.ArrayJobID}, "")
 			}
 			out = append(out, metrics.Metric{Name: "slurm_job_cgroup_memory_current_bytes", Labels: labels, Value: job.memoryBytes})
 		}
@@ -304,10 +324,11 @@ func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[str
 			default:
 			}
 			uid := processUID(pid)
-			userName := c.resolveJobUser(ctx, jobID, uid)
+			userName := c.resolveJobUserWithAliases(ctx, jobID, []string{job.identity.arrayDisplayID(), job.identity.ArrayJobID}, uid)
 			jobUsers[jobID] = userName
 			jobs[jobID].processes++
-			labels := map[string]string{"job_id": jobID, "pid": strconv.Itoa(pid)}
+			labels := jobLabels(jobID, job.identity)
+			labels["pid"] = strconv.Itoa(pid)
 			if c.includeUserLabel {
 				labels["user"] = userName
 			}
@@ -350,7 +371,7 @@ func (c *Collector) collectJobProcesses(ctx context.Context, runningJobs map[str
 		)
 	}
 	for jobID, agg := range jobs {
-		labels := map[string]string{"job_id": jobID}
+		labels := jobLabels(jobID, agg.identity)
 		if c.includeUserLabel {
 			labels["user"] = jobUsers[jobID]
 		}
@@ -486,13 +507,54 @@ func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]*discove
 		if err != nil {
 			continue
 		}
-		jobID := slurmJobID(pid)
-		if jobID == "" {
+		identity := slurmProcessIdentityFromPID(pid)
+		if identity.JobID == "" {
 			continue
 		}
-		ensureDiscoveredJob(jobs, jobID).pids[pid] = true
+		job := ensureDiscoveredJob(jobs, identity.JobID)
+		job.pids[pid] = true
+		if identity.ArrayJobID != "" && identity.ArrayTaskID != "" {
+			job.identity = identity
+		}
 	}
 	return jobs
+}
+
+func (c *Collector) enrichDiscoveredJobIdentity(jobID string, job *discoveredJob) {
+	if job == nil || (job.identity.ArrayJobID != "" && job.identity.ArrayTaskID != "") {
+		return
+	}
+	for pid := range job.pids {
+		identity := slurmProcessIdentityFromPID(pid)
+		if identity.JobID == "" {
+			continue
+		}
+		if identity.JobID == jobID || jobID == identity.arrayDisplayID() || jobID == identity.ArrayJobID {
+			job.identity = identity
+			return
+		}
+	}
+}
+
+func jobIsRunning(jobID string, identity slurmProcessIdentity, runningJobs map[string]string) bool {
+	for _, candidate := range []string{jobID, identity.JobID, identity.arrayDisplayID(), identity.ArrayJobID} {
+		if candidate == "" {
+			continue
+		}
+		if _, ok := runningJobs[candidate]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func jobLabels(jobID string, identity slurmProcessIdentity) map[string]string {
+	return map[string]string{
+		"job_id":           jobID,
+		"array_job_id":     identity.ArrayJobID,
+		"array_task_id":    identity.ArrayTaskID,
+		"array_display_id": identity.arrayDisplayID(),
+	}
 }
 
 func (c *Collector) jobIDFromPath(path string) string {
@@ -572,12 +634,25 @@ func readFirstUintFile(root string, names []string) (uint64, bool) {
 }
 
 func (c *Collector) resolveJobUser(ctx context.Context, jobID, uid string) string {
+	return c.resolveJobUserWithAliases(ctx, jobID, nil, uid)
+}
+
+func (c *Collector) resolveJobUserWithAliases(ctx context.Context, jobID string, aliases []string, uid string) string {
 	if !c.includeUserLabel {
 		return ""
 	}
 	now := time.Now()
 	if entry, ok := c.jobUserCache[jobID]; ok && now.Before(entry.expiresAt) && entry.value != "" {
 		return entry.value
+	}
+	for _, alias := range aliases {
+		if alias == "" || alias == jobID {
+			continue
+		}
+		if entry, ok := c.jobUserCache[alias]; ok && now.Before(entry.expiresAt) && entry.value != "" {
+			c.jobUserCache[jobID] = cacheEntry{value: entry.value, expiresAt: entry.expiresAt}
+			return entry.value
+		}
 	}
 	if uid != "" {
 		userName := c.resolveUID(ctx, uid)
@@ -616,20 +691,37 @@ func (c *Collector) resolveUID(ctx context.Context, uid string) string {
 	return uid
 }
 
-func slurmJobID(pid int) string {
+func slurmProcessIdentityFromPID(pid int) slurmProcessIdentity {
 	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
 	if err != nil {
-		return ""
+		return slurmProcessIdentity{}
 	}
-	for _, item := range strings.Split(string(data), "\x00") {
+	return slurmProcessIdentityFromEnviron(string(data))
+}
+
+func slurmProcessIdentityFromEnviron(environ string) slurmProcessIdentity {
+	var identity slurmProcessIdentity
+	for _, item := range strings.Split(environ, "\x00") {
 		if strings.HasPrefix(item, "SLURM_JOB_ID=") {
-			return strings.TrimPrefix(item, "SLURM_JOB_ID=")
+			identity.JobID = strings.TrimPrefix(item, "SLURM_JOB_ID=")
+			continue
 		}
 		if strings.HasPrefix(item, "SLURM_JOBID=") {
-			return strings.TrimPrefix(item, "SLURM_JOBID=")
+			if identity.JobID == "" {
+				identity.JobID = strings.TrimPrefix(item, "SLURM_JOBID=")
+			}
+			continue
+		}
+		if strings.HasPrefix(item, "SLURM_ARRAY_JOB_ID=") {
+			identity.ArrayJobID = strings.TrimPrefix(item, "SLURM_ARRAY_JOB_ID=")
+			continue
+		}
+		if strings.HasPrefix(item, "SLURM_ARRAY_TASK_ID=") {
+			identity.ArrayTaskID = strings.TrimPrefix(item, "SLURM_ARRAY_TASK_ID=")
+			continue
 		}
 	}
-	return ""
+	return identity
 }
 
 func commandName(pid int) string {

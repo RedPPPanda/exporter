@@ -1326,35 +1326,36 @@ node_ext_slurm_node_jobs_running{node="gnode01"}
 - 优先按 `process_discovery.methods` 从 cgroup 路径发现作业 PID。
 - cgroup 无结果时，回退遍历 `/proc/<pid>` 并从环境变量查找 `SLURM_JOB_ID` 或 `SLURM_JOBID`。
 - 找到后认为该进程属于对应 Slurm job。
+- 数组任务会额外从 `/proc/<pid>/environ` 读取 `SLURM_ARRAY_JOB_ID` 和 `SLURM_ARRAY_TASK_ID`。节点侧 `job_id` 保留真实运行 JobId，`array_display_id` 输出 Slurm 展示 ID，例如 `150154_5`。
 
 进程级指标：
 
 ```text
-node_ext_slurm_job_process_info{job_id="12345",user="alice",pid="1234",command="python"}
-node_ext_slurm_job_process_cpu_seconds_total{job_id="12345",user="alice",pid="1234",command="python"}
-node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",user="alice",pid="1234",command="python"}
-node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",user="alice",pid="1234",command="python"}
-node_ext_slurm_job_process_read_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
-node_ext_slurm_job_process_write_bytes_total{job_id="12345",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_info{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_seconds_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_cpu_usage_ratio{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_memory_rss_bytes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_read_bytes_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
+node_ext_slurm_job_process_write_bytes_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice",pid="1234",command="python"}
 node_ext_slurm_job_process_discovery_jobs{method="cgroup"}
 node_ext_slurm_job_process_network_metrics_supported{method="procfs"}
 node_ext_slurm_job_stale_cgroups{method="cgroup"}
 node_ext_slurm_job_stale_cgroups_with_processes{method="cgroup"}
 node_ext_slurm_job_stale_empty_cgroups{method="cgroup"}
-node_ext_slurm_job_stale_info{job_id="12345",user="unknown"}
-node_ext_slurm_job_stale_processes{job_id="12345",user="unknown"}
-node_ext_slurm_job_stale_cgroup_memory_current_bytes{job_id="12345",user="unknown"}
+node_ext_slurm_job_stale_info{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="unknown"}
+node_ext_slurm_job_stale_processes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="unknown"}
+node_ext_slurm_job_stale_cgroup_memory_current_bytes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="unknown"}
 ```
 
 job 级聚合指标：
 
 ```text
-node_ext_slurm_job_processes{job_id="12345",user="alice"}
-node_ext_slurm_job_cgroup_memory_current_bytes{job_id="12345",user="alice"}
-node_ext_slurm_job_cpu_seconds_total{job_id="12345",user="alice"}
-node_ext_slurm_job_memory_rss_bytes{job_id="12345",user="alice"}
-node_ext_slurm_job_read_bytes_total{job_id="12345",user="alice"}
-node_ext_slurm_job_write_bytes_total{job_id="12345",user="alice"}
+node_ext_slurm_job_processes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
+node_ext_slurm_job_cgroup_memory_current_bytes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
+node_ext_slurm_job_cpu_seconds_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
+node_ext_slurm_job_memory_rss_bytes{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
+node_ext_slurm_job_read_bytes_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
+node_ext_slurm_job_write_bytes_total{job_id="12345",array_job_id="",array_task_id="",array_display_id="",user="alice"}
 ```
 
 说明：
