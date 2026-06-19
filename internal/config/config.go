@@ -93,6 +93,7 @@ type CollectorsConfig struct {
 	SlurmGlobal  SlurmGlobalConfig   `yaml:"slurm_global"`
 	SlurmAcct    SlurmAcctConfig     `yaml:"slurm_acct"`
 	GPFSAPI      GPFSAPIConfig       `yaml:"gpfs_api"`
+	IBSwitch     IBSwitchConfig      `yaml:"ib_switch_ports"`
 	Users        UsersConfig         `yaml:"users"`
 	GPFS         CollectorConfig     `yaml:"gpfs"`
 }
@@ -226,6 +227,7 @@ type SlurmConfig struct {
 	Scontrol                 string                      `yaml:"scontrol"`
 	Squeue                   string                      `yaml:"squeue"`
 	NodeName                 string                      `yaml:"node_name"`
+	SchedulerEnabled         bool                        `yaml:"scheduler_enabled"`
 	SchedulerRefreshInterval Duration                    `yaml:"scheduler_refresh_interval"`
 	CollectProcesses         bool                        `yaml:"collect_processes"`
 	IncludeUserLabel         bool                        `yaml:"include_user_label"`
@@ -266,6 +268,7 @@ type SlurmProgramConfig struct {
 	Scontrol           string                  `yaml:"scontrol"`
 	NodeName           string                  `yaml:"node_name"`
 	States             []string                `yaml:"states"`
+	SchedulerEnabled   bool                    `yaml:"scheduler_enabled"`
 	ScontrolFallback   bool                    `yaml:"scontrol_fallback"`
 	ScontrolCacheTTL   Duration                `yaml:"scontrol_cache_ttl"`
 	ScontrolRetryTTL   Duration                `yaml:"scontrol_retry_ttl"`
@@ -309,6 +312,22 @@ type SlurmAcctConfig struct {
 	IncludeStates     []string `yaml:"include_states"`
 	TerminalCacheTTL  Duration `yaml:"terminal_cache_ttl"`
 	TerminalCachePath string   `yaml:"terminal_cache_path"`
+}
+
+type IBSwitchConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Command         string           `yaml:"command"`
+	LocalHCA        string           `yaml:"local_hca"`
+	LocalPort       string           `yaml:"local_port"`
+	MappingFile     string           `yaml:"mapping_file"`
+	MaxConcurrency  int              `yaml:"max_concurrency"`
+	ValidHeadroom   float64          `yaml:"valid_headroom_ratio"`
+	Switches        []IBSwitchTarget `yaml:"switches"`
+}
+
+type IBSwitchTarget struct {
+	LID   string `yaml:"lid"`
+	Ports string `yaml:"ports"`
 }
 
 type GPFSAPIConfig struct {
@@ -436,6 +455,7 @@ func Default() Config {
 				CollectorConfig:          enabled(30*time.Second, 10*time.Second),
 				Scontrol:                 "scontrol",
 				Squeue:                   "squeue",
+				SchedulerEnabled:         false,
 				SchedulerRefreshInterval: Duration{5 * time.Minute},
 				CollectProcesses:         true,
 				IncludeUserLabel:         true,
@@ -479,6 +499,7 @@ func Default() Config {
 				Squeue:             "squeue",
 				Scontrol:           "scontrol",
 				States:             []string{"RUNNING", "COMPLETING"},
+				SchedulerEnabled:   false,
 				ScontrolFallback:   true,
 				ScontrolCacheTTL:   Duration{24 * time.Hour},
 				ScontrolRetryTTL:   Duration{time.Minute},
@@ -515,6 +536,15 @@ func Default() Config {
 				IncludeStates:     []string{"BOOT_FAIL", "CANCELLED", "COMPLETED", "DEADLINE", "FAILED", "NODE_FAIL", "OUT_OF_MEMORY", "PREEMPTED", "TIMEOUT", "LAUNCH_FAILED", "RECONFIG_FAIL", "REVOKED", "SPECIAL_EXIT", "OOM"},
 				TerminalCacheTTL:  Duration{30 * 24 * time.Hour},
 				TerminalCachePath: "/var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json",
+			},
+			IBSwitch: IBSwitchConfig{
+				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{2 * time.Second}},
+				Command:         "perfquery",
+				LocalHCA:        "mlx5_0",
+				LocalPort:       "1",
+				MappingFile:     "/usr/local/etc/node-metrics-exporter/ib-switch-mapping.csv",
+				MaxConcurrency:  3,
+				ValidHeadroom:   1.05,
 			},
 			GPFSAPI: GPFSAPIConfig{
 				CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{30 * time.Second}, Timeout: Duration{20 * time.Second}},
@@ -617,6 +647,7 @@ func ClusterDefault() Config {
 	cfg.Collectors.GPFS.Enabled = false
 	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
 	cfg.Collectors.SlurmAcct.CollectorConfig.Enabled = true
+	cfg.Collectors.IBSwitch.CollectorConfig.Enabled = false
 	cfg.Collectors.GPFSAPI.CollectorConfig.Enabled = false
 	return cfg
 }
@@ -646,7 +677,7 @@ func defaultNodeMetricGroups() map[string][]string {
 
 func defaultClusterMetricGroups() map[string][]string {
 	return map[string][]string{
-		"cluster": {"slurm_global", "slurm_acct", "gpfs_api", "gpfs_api_management", "gpfs_api_recovery_groups", "gpfs_api_physical_disks", "gpfs_api_quota"},
+		"cluster": {"slurm_global", "slurm_acct", "ib_switch_ports", "gpfs_api", "gpfs_api_management", "gpfs_api_recovery_groups", "gpfs_api_physical_disks", "gpfs_api_quota"},
 		"slow":    {"services", "textfile", "checks"},
 	}
 }

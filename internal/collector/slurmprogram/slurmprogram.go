@@ -25,6 +25,7 @@ type Collector struct {
 	scontrol           string
 	nodeName           string
 	states             []string
+	schedulerEnabled   bool
 	scontrolFallback   bool
 	scontrolCacheTTL   time.Duration
 	scontrolRetryTTL   time.Duration
@@ -44,6 +45,20 @@ type regexRule struct {
 
 type jobInfo struct {
 	user, state string
+}
+
+type discoveredJob struct {
+	pids     map[int]bool
+	pidOrder []int
+}
+
+type localJobMetadata struct {
+	user          string
+	firstPID      int
+	secondPID     int
+	firstCmdline  string
+	secondCmdline string
+	scriptPath    string
 }
 
 type jobAgg struct {
@@ -120,6 +135,7 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 		scontrol:           cfg.Scontrol,
 		nodeName:           cfg.NodeName,
 		states:             cfg.States,
+		schedulerEnabled:   cfg.SchedulerEnabled,
 		scontrolFallback:   cfg.ScontrolFallback,
 		scontrolCacheTTL:   cfg.ScontrolCacheTTL.Duration,
 		scontrolRetryTTL:   cfg.ScontrolRetryTTL.Duration,
@@ -142,7 +158,10 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	if len(jobs) == 0 {
 		return nil, nil
 	}
-	sq := c.squeueJobs(ctx)
+	sq := map[string]jobInfo{}
+	if c.schedulerEnabled {
+		sq = c.squeueJobs(ctx)
+	}
 	aggs := map[string]*jobAgg{}
 	programJobs := map[string]int{}
 	programProcs := map[string]int{}
@@ -151,8 +170,15 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	staleJobs := 0
 	staleJobsWithProcesses := 0
 	scontrolFallbacks := 0
-	for jobID, pids := range jobs {
+	for jobID, job := range jobs {
+		pids := job.pids
+		local := localJobMetadataFromJob(job)
 		info, running := sq[jobID]
+		if !c.schedulerEnabled {
+			running = true
+			info.state = "running"
+			info.user = local.user
+		}
 		if !running {
 			staleJobs++
 			if len(pids) > 0 {
@@ -165,7 +191,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			agg.state = "unknown"
 		}
 		best := programDetection{program: "other", source: "unknown"}
-		for pid := range pids {
+		for _, pid := range orderedPIDs(job) {
 			detection := c.classifyPID(pid)
 			if detection.command != "" {
 				agg.commands[detection.command]++
@@ -185,7 +211,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 				out = append(out, metrics.Metric{Name: "slurm_program_process_info", Labels: labels, Value: 1})
 			}
 		}
-		if c.scontrolFallback && (best.program == "" || best.program == "other") {
+		if c.schedulerEnabled && c.scontrolFallback && (best.program == "" || best.program == "other") {
 			if detection, ok := c.classifyJobDetail(ctx, jobID); ok {
 				best = detection
 				scontrolFallbacks++
@@ -229,6 +255,20 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 				metrics.Metric{Name: "slurm_program_job_info", Labels: labels, Value: 1},
 				metrics.Metric{Name: "slurm_program_job_processes", Labels: labels, Value: float64(agg.processes)},
 			)
+			if local := localJobMetadataFromJob(jobs[jobID]); local.hasUseful() {
+				commandLabels := map[string]string{
+					"job_id":         jobID,
+					"first_pid":      intLabel(local.firstPID),
+					"second_pid":     intLabel(local.secondPID),
+					"first_cmdline":  local.firstCmdline,
+					"second_cmdline": local.secondCmdline,
+					"script_path":    local.scriptPath,
+				}
+				if c.includeUserLabel {
+					commandLabels["user"] = userOrUnknown(local.user)
+				}
+				out = append(out, metrics.Metric{Name: "slurm_program_job_command_info", Labels: commandLabels, Value: 1})
+			}
 		}
 	}
 	out = append(out, metrics.Metric{Name: "slurm_program_jobs_discovered", Value: float64(len(jobs))})
@@ -372,11 +412,11 @@ func (c *Collector) squeueJobs(ctx context.Context) map[string]jobInfo {
 	return out
 }
 
-func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]map[int]bool {
+func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]*discoveredJob {
 	if !c.cgroup.Enabled {
 		return nil
 	}
-	jobs := map[string]map[int]bool{}
+	jobs := map[string]*discoveredJob{}
 	for _, root := range c.cgroup.Roots {
 		_ = filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 			if err != nil || !d.IsDir() {
@@ -395,7 +435,7 @@ func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]map[int]b
 				return nil
 			}
 			for _, pid := range readPIDsFromPatterns(path, c.cgroup.ProcFilePatterns) {
-				ensureJob(jobs, jobID)[pid] = true
+				addDiscoveredPID(ensureJob(jobs, jobID), pid)
 			}
 			return nil
 		})
@@ -403,12 +443,12 @@ func (c *Collector) discoverCgroupJobs(ctx context.Context) map[string]map[int]b
 	return jobs
 }
 
-func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]map[int]bool {
+func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]*discoveredJob {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil
 	}
-	jobs := map[string]map[int]bool{}
+	jobs := map[string]*discoveredJob{}
 	for _, e := range entries {
 		select {
 		case <-ctx.Done():
@@ -421,7 +461,7 @@ func (c *Collector) discoverEnvironJobs(ctx context.Context) map[string]map[int]
 		}
 		jobID := slurmJobID(pid)
 		if jobID != "" {
-			ensureJob(jobs, jobID)[pid] = true
+			addDiscoveredPID(ensureJob(jobs, jobID), pid)
 		}
 	}
 	return jobs
@@ -437,26 +477,36 @@ func (c *Collector) jobIDFromPath(path string) string {
 	return ""
 }
 
-func ensureJob(jobs map[string]map[int]bool, jobID string) map[int]bool {
+func ensureJob(jobs map[string]*discoveredJob, jobID string) *discoveredJob {
 	if jobs[jobID] == nil {
-		jobs[jobID] = map[int]bool{}
+		jobs[jobID] = &discoveredJob{pids: map[int]bool{}}
 	}
 	return jobs[jobID]
 }
 
+func addDiscoveredPID(job *discoveredJob, pid int) {
+	if job == nil || pid <= 0 {
+		return
+	}
+	if !job.pids[pid] {
+		job.pidOrder = append(job.pidOrder, pid)
+	}
+	job.pids[pid] = true
+}
+
 func readPIDsFromPatterns(root string, patterns []string) []int {
 	seen := map[int]bool{}
+	var out []int
 	for _, pattern := range patterns {
 		matches, _ := filepath.Glob(filepath.Join(root, pattern))
 		for _, path := range matches {
 			for _, pid := range readPIDFile(path) {
-				seen[pid] = true
+				if !seen[pid] {
+					seen[pid] = true
+					out = append(out, pid)
+				}
 			}
 		}
-	}
-	out := make([]int, 0, len(seen))
-	for pid := range seen {
-		out = append(out, pid)
 	}
 	return out
 }
@@ -474,6 +524,123 @@ func readPIDFile(path string) []int {
 		}
 	}
 	return out
+}
+
+func localJobMetadataFromJob(job *discoveredJob) localJobMetadata {
+	if job == nil {
+		return localJobMetadata{}
+	}
+	meta := localJobMetadata{}
+	ordered := orderedPIDs(job)
+	firstTwo := ordered
+	if len(firstTwo) > 2 {
+		firstTwo = firstTwo[:2]
+	}
+	for i, pid := range firstTwo {
+		meta.mergePID(pid)
+		if i == 0 {
+			meta.firstPID = pid
+			meta.firstCmdline = strings.Join(readCmdline(pid), " ")
+		}
+		if i == 1 {
+			meta.secondPID = pid
+			meta.secondCmdline = strings.Join(readCmdline(pid), " ")
+		}
+	}
+	if meta.hasUseful() {
+		return meta
+	}
+	taskPID := 0
+	for _, pid := range ordered {
+		env := readEnvironMap(pid)
+		if raw := env["SLURM_TASK_PID"]; raw != "" {
+			if parsed, err := strconv.Atoi(raw); err == nil && parsed > 0 {
+				taskPID = parsed
+				break
+			}
+		}
+	}
+	if taskPID > 0 {
+		meta.mergePID(taskPID)
+		if meta.firstPID == 0 {
+			meta.firstPID = taskPID
+			meta.firstCmdline = strings.Join(readCmdline(taskPID), " ")
+		}
+	}
+	for _, pid := range ordered {
+		meta.mergePID(pid)
+	}
+	return meta
+}
+
+func orderedPIDs(job *discoveredJob) []int {
+	if job == nil {
+		return nil
+	}
+	if len(job.pidOrder) > 0 {
+		return append([]int(nil), job.pidOrder...)
+	}
+	out := make([]int, 0, len(job.pids))
+	for pid := range job.pids {
+		out = append(out, pid)
+	}
+	return out
+}
+
+func (m *localJobMetadata) mergePID(pid int) {
+	if pid <= 0 {
+		return
+	}
+	env := readEnvironMap(pid)
+	m.user = firstNonEmpty(m.user, env["SLURM_JOB_USER"], env["USER"], env["LOGNAME"])
+	m.scriptPath = firstNonEmpty(m.scriptPath, scriptPathFromCmdline(readCmdline(pid)))
+}
+
+func (m localJobMetadata) hasUseful() bool {
+	return m.user != "" || m.firstCmdline != "" || m.secondCmdline != "" || m.scriptPath != ""
+}
+
+func readEnvironMap(pid int) map[string]string {
+	data, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, item := range strings.Split(string(data), "\x00") {
+		if item == "" {
+			continue
+		}
+		parts := strings.SplitN(item, "=", 2)
+		if len(parts) == 2 {
+			out[parts[0]] = parts[1]
+		}
+	}
+	return out
+}
+
+func scriptPathFromCmdline(argv []string) string {
+	for _, arg := range argv {
+		if strings.Contains(arg, "/slurm_script") || strings.Contains(arg, "/var/spool/slurmd/job") {
+			return arg
+		}
+	}
+	return ""
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func intLabel(v int) string {
+	if v <= 0 {
+		return ""
+	}
+	return strconv.Itoa(v)
 }
 
 func slurmJobID(pid int) string {

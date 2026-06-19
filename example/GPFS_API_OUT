@@ -1,0 +1,670 @@
+io02: ~# export FS='gpfs'
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/$FS" | jq .
+{
+  "filesystems": [
+    {
+      "oid": 1,
+      "uuid": "CB16A8C0:630E12AB",
+      "name": "gpfs",
+      "version": "28.00",
+      "type": "local",
+      "createTime": "2022-08-30 21:37:47,000",
+      "block": {
+        "blockSize": 8388608,
+        "disks": "RG001LG001VS001;RG001LG001VS006;RG001LG002VS001;RG001LG002VS006;RG001LG003VS001;RG001LG003VS006;RG001LG004VS001;RG001LG004VS006;RG001LG005VS001;RG001LG005VS006;RG001LG006VS001;RG001LG006VS006;RG001LG007VS001;RG001LG007VS006;RG001LG008VS001;RG001LG008VS006;RG001LG009VS001;RG001LG009VS006;RG001LG010VS001;RG001LG010VS006;RG001LG011VS001;RG001LG011VS006;RG001LG012VS001;RG001LG012VS006;RG001LG013VS001;RG001LG013VS006;RG001LG014VS001;RG001LG014VS006;RG001LG015VS001;RG001LG015VS006;RG001LG016VS001;RG001LG016VS006;RG001LG017VS001;RG001LG017VS006;RG001LG018VS001;RG001LG018VS006;RG001LG019VS001;RG001LG019VS006;RG001LG020VS001;RG001LG020VS006;RG003LG001VS003;RG003LG001VS008;RG003LG002VS003;RG003LG002VS008;RG003LG003VS003;RG003LG003VS008;RG003LG004VS003;RG003LG004VS008;RG003LG005VS003;RG003LG005VS008;RG003LG006VS003;RG003LG006VS008;RG003LG007VS003;RG003LG007VS008;RG003LG008VS003;RG003LG008VS008;RG003LG009VS003;RG003LG009VS008;RG003LG010VS003;RG003LG010VS008;RG003LG011VS003;RG003LG011VS008;RG003LG012VS003;RG003LG012VS008;RG003LG013VS003;RG003LG013VS008;RG003LG014VS003;RG003LG014VS008;RG003LG015VS003;RG003LG015VS008;RG003LG016VS003;RG003LG016VS008;RG004LG001VS004;RG004LG001VS009;RG004LG002VS004;RG004LG002VS009;RG004LG003VS004;RG004LG003VS009;RG004LG004VS004;RG004LG004VS009;RG004LG005VS004;RG004LG005VS009;RG004LG006VS004;RG004LG006VS009;RG004LG007VS004;RG004LG007VS009;RG004LG008VS004;RG004LG008VS009;RG004LG009VS004;RG004LG009VS009;RG004LG010VS004;RG004LG010VS009;RG004LG011VS004;RG004LG011VS009;RG004LG012VS004;RG004LG012VS009;RG004LG013VS004;RG004LG013VS009;RG004LG014VS004;RG004LG014VS009;RG004LG015VS004;RG004LG015VS009;RG004LG016VS004;RG004LG016VS009;RG005LG001VS002;RG005LG001VS005;RG005LG002VS002;RG005LG002VS005;RG005LG003VS002;RG005LG003VS005;RG005LG004VS002;RG005LG004VS005;RG005LG005VS002;RG005LG005VS005;RG005LG006VS002;RG005LG006VS005;RG005LG007VS002;RG005LG007VS005;RG005LG008VS002;RG005LG008VS005;RG005LG009VS002;RG005LG009VS005;RG005LG010VS002;RG005LG010VS005;RG005LG011VS002;RG005LG011VS005;RG005LG012VS002;RG005LG012VS005;RG005LG013VS002;RG005LG013VS005;RG005LG014VS002;RG005LG014VS005;RG005LG015VS002;RG005LG015VS005;RG005LG016VS002;RG005LG016VS005",
+        "indirectBlockSize": 32768,
+        "inodeSize": 4096,
+        "logfileSize": 33554432,
+        "metaDataBlockSize": 1048576,
+        "minFragmentSize": 65536,
+        "pools": "data-hdd;data-nvme;system",
+        "writeCacheThreshold": 0
+      },
+      "mount": {
+        "additionalMountOptions": "none",
+        "automaticMountOption": "yes",
+        "mountPoint": "/gpfs",
+        "mountPriority": 0,
+        "nodesMountedInternally": [
+          "io29",
+          "io30",
+          "io32",
+          "io33"
+        ],
+        "nodesMountedReadOnly": [],
+        "nodesMountedReadWrite": [
+          "admin22-01-ib0",
+          "admin22-02-ib0",
+          "anode01-ib0",
+          "anode02-ib0",
+          "anode03-ib0",
+          "anode04-ib0",
+          "anode05-ib0",
+          "anode06-ib0",
+          "anode07-ib0",
+          "anode08-ib0",
+          "anode09-ib0",
+          "anode10-ib0",
+          "anode11-ib0",
+          "anode12-ib0",
+          "anode13-ib0",
+          "anode14-ib0",
+          "anode15-ib0",
+          "anode16-ib0",
+          "anode17-ib0",
+          "anode18-ib0",
+          "anode19-ib0",
+          "anode20-ib0",
+          "anode21-ib0",
+          "anode22-ib0",
+          "anode23-ib0",
+          "anode24-ib0",
+          "anode25-ib0",
+          "anode26-ib0",
+          "anode27-ib0",
+          "anode28-ib0",
+          "anode29-ib0",
+          "anode30-ib0",
+          "anode31-ib0",
+          "anode32-ib0",
+          "anode33-ib0",
+          "anode34-ib0",
+          "anode35-ib0",
+          "anode36-ib0",
+          "anode37-ib0",
+          "anode38-ib0",
+          "anode39-ib0",
+          "anode40-ib0",
+          "anode41-ib0",
+          "anode42-ib0",
+          "anode43-ib0",
+          "anode44-ib0",
+          "anode45-ib0",
+          "anode46-ib0",
+          "anode47-ib0",
+          "anode48-ib0",
+          "anode49-ib0",
+          "anode50-ib0",
+          "anode51-ib0",
+          "anode52-ib0",
+          "anode53-ib0",
+          "anode54-ib0",
+          "anode55-ib0",
+          "anode56-ib0",
+          "anode57-ib0",
+          "anode58-ib0",
+          "anode59-ib0",
+          "anode60-ib0",
+          "anode61-ib0",
+          "anode62-ib0",
+          "anode63-ib0",
+          "anode64-ib0",
+          "anode65-ib0",
+          "anode66-ib0",
+          "cnode01-ib0",
+          "cnode02-ib0",
+          "cnode03-ib0",
+          "cnode04-ib0",
+          "cnode05-ib0",
+          "cnode06-ib0",
+          "cnode07-ib0",
+          "cnode08-ib0",
+          "cnode09-ib0",
+          "cnode10-ib0",
+          "cnode11-ib0",
+          "cnode12-ib0",
+          "cnode13-ib0",
+          "cnode14-ib0",
+          "cnode15-ib0",
+          "cnode16-ib0",
+          "cnode17-ib0",
+          "cnode18-ib0",
+          "cnode19-ib0",
+          "cnode20-ib0",
+          "cnode21-ib0",
+          "cnode22-ib0",
+          "cnode23-ib0",
+          "cnode24-ib0",
+          "cnode25-ib0",
+          "cnode26-ib0",
+          "cnode27-ib0",
+          "cnode28-ib0",
+          "cnode29-ib0",
+          "cnode30-ib0",
+          "cnode31-ib0",
+          "cnode32-ib0",
+          "cnode33-ib0",
+          "cnode34-ib0",
+          "cnode35-ib0",
+          "cnode36-ib0",
+          "cnode37-ib0",
+          "cnode38-ib0",
+          "cnode39-ib0",
+          "cnode40-ib0",
+          "cnode41-ib0",
+          "cnode42-ib0",
+          "cnode43-ib0",
+          "cnode44-ib0",
+          "cnode45-ib0",
+          "cnode46-ib0",
+          "cnode47-ib0",
+          "cnode48-ib0",
+          "cnode49-ib0",
+          "cnode50-ib0",
+          "cnode51-ib0",
+          "cnode52-ib0",
+          "cnode53-ib0",
+          "cnode54-ib0",
+          "cnode55-ib0",
+          "cnode56-ib0",
+          "cnode57-ib0",
+          "cnode58-ib0",
+          "cnode59-ib0",
+          "cnode60-ib0",
+          "cnode61-ib0",
+          "cnode62-ib0",
+          "cnode63-ib0",
+          "cnode64-ib0",
+          "cnode65-ib0",
+          "cnode66-ib0",
+          "cnode67-ib0",
+          "cnode68-ib0",
+          "cnode69-ib0",
+          "cnode70-ib0",
+          "cnode71-ib0",
+          "cnode72-ib0",
+          "cnode73-ib0",
+          "cnode74-ib0",
+          "cnode75-ib0",
+          "cnode76-ib0",
+          "cnode77-ib0",
+          "cnode78-ib0",
+          "cnode79-ib0",
+          "cnode80-ib0",
+          "fnode01-ib0",
+          "fnode02-ib0",
+          "fnode03-ib0",
+          "fnode04-ib0",
+          "fnode05-ib0",
+          "fnode06-ib0",
+          "fnode07-ib0",
+          "fnode08-ib0",
+          "fnode09-ib0",
+          "fnode10-ib0",
+          "gnode01-ib0",
+          "gnode02-ib0",
+          "gnode03-ib0",
+          "gnode04-ib0",
+          "gnode05-ib0",
+          "gnode06-ib0",
+          "gnode07-ib0",
+          "gnode08-ib0",
+          "gnode09-ib0",
+          "gnode10-ib0",
+          "gnode11-ib0",
+          "gnode12-ib0",
+          "gnode13-ib0",
+          "gnode14-ib0",
+          "gnode15-ib0",
+          "gnode16-ib0",
+          "gnode17-ib0",
+          "gnode18-ib0",
+          "gnode19-ib0",
+          "gnode20-ib0",
+          "gnode21-ib0",
+          "hanhai22-01-ib0",
+          "hanhai22-02-ib0",
+          "io01",
+          "io02",
+          "io03",
+          "io04",
+          "io05",
+          "io06",
+          "io07",
+          "io08",
+          "io09",
+          "io10",
+          "io15",
+          "io16",
+          "io17",
+          "io18",
+          "io19",
+          "io20",
+          "io21",
+          "io22",
+          "io23",
+          "io24",
+          "io25",
+          "io26",
+          "io27",
+          "io28",
+          "io31",
+          "io34",
+          "io35",
+          "io36",
+          "io37",
+          "io38",
+          "io39",
+          "io40"
+        ],
+        "readOnly": false,
+        "remoteDeviceName": "ece_cluster.io01:gpfs",
+        "remoteNodesMountedReadOnly": [],
+        "remoteNodesMountedReadWrite": [],
+        "status": "mounted"
+      },
+      "replication": {
+        "defaultDataReplicas": 1,
+        "defaultMetadataReplicas": 1,
+        "logReplicas": 0,
+        "maxDataReplicas": 2,
+        "maxMetadataReplicas": 2,
+        "strictReplication": "whenpossible"
+      },
+      "quota": {
+        "defaultQuotasEnabled": "none",
+        "filesetdfEnabled": false,
+        "perfilesetQuotas": true,
+        "quotasAccountingEnabled": "user;group;fileset",
+        "quotasEnforced": "user;group;fileset"
+      },
+      "settings": {
+        "aclSemantics": "nfs4",
+        "blockAllocationType": "scatter",
+        "dmapiEnabled": false,
+        "encryption": false,
+        "exactMTime": true,
+        "fastEAEnabled": true,
+        "fileAuditLogEnabled": false,
+        "fileLockingSemantics": "nfs4",
+        "is4KAligned": true,
+        "maxNumberOfInodes": 0,
+        "numNodes": 32,
+        "rapidRepairEnabled": true,
+        "stripeMethod": "roundRobin",
+        "stripedLogs": true,
+        "suppressATime": "relatime"
+      }
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/$FS/pools" | jq .
+{
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  },
+  "storagePool": [
+    {
+      "storagePoolName": "data-nvme",
+      "filesystemName": "gpfs"
+    },
+    {
+      "storagePoolName": "system",
+      "filesystemName": "gpfs"
+    },
+    {
+      "storagePoolName": "data-hdd",
+      "filesystemName": "gpfs"
+    }
+  ]
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/$FS/disks" | jq .
+{
+  "disks": [
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG001VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG002VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG003VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG004VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG005VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG006VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG007VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG008VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG009VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG010VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG011VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG012VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG013VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG014VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG015VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG016VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG017VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG018VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG019VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG020VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG001VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG002VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG003VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG004VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG005VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG006VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG007VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG008VS003"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/$FS/filesets" | jq .
+{
+  "filesets": [
+    {
+      "filesetName": "root",
+      "filesystemName": "gpfs"
+    },
+    {
+      "filesetName": "opt",
+      "filesystemName": "gpfs"
+    },
+    {
+      "filesetName": "home",
+      "filesystemName": "gpfs"
+    },
+    {
+      "filesetName": "software",
+      "filesystemName": "gpfs"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/$FS/quotas" | jq .
+{
+  "quotas": [
+    {
+      "blockGrace": "none",
+      "blockInDoubt": 9875392,
+      "blockLimit": 0,
+      "blockQuota": 0,
+      "blockUsage": 10529811648,
+      "filesGrace": "none",
+      "filesInDoubt": 518,
+      "filesLimit": 0,
+      "filesQuota": 0,
+      "filesUsage": 1906256,
+      "filesystemName": "gpfs",
+      "isDefaultQuota": false,
+      "objectId": 0,
+      "objectName": "root",
+      "quotaId": 14180,
+      "quotaType": "FILESET"
+    },
+    {
+      "blockGrace": "none",
+      "blockInDoubt": 23777728,
+      "blockLimit": 0,
+      "blockQuota": 0,
+      "blockUsage": 11915438400,
+      "filesGrace": "none",
+      "filesInDoubt": 4224,
+      "filesLimit": 0,
+      "filesQuota": 0,
+      "filesUsage": 7402575,
+      "filesystemName": "gpfs",
+      "isDefaultQuota": false,
+      "objectId": 1,
+      "objectName": "opt",
+      "quotaId": 15009,
+      "quotaType": "FILESET"
+    },
+    {
+      "blockGrace": "none",
+      "blockInDoubt": 0,
+      "blockLimit": 0,
+      "blockQuota": 0,
+      "blockUsage": 67687424,
+      "filesGrace": "none",
+      "filesInDoubt": 0,
+      "filesLimit": 0,
+      "filesQuota": 0,
+      "filesUsage": 52596,
+      "filesystemName": "gpfs",
+      "isDefaultQuota": false,
+      "objectId": 3,
+      "objectName": "software",
+      "quotaId": 15010,
+      "quotaType": "FILESET"
+    },
+    {
+      "blockGrace": "none",
+      "blockInDoubt": 1268049024,
+      "blockLimit": 0,
+      "blockQuota": 0,
+      "blockUsage": 6215817153664,
+      "filesGrace": "none",
+      "filesInDoubt": 129398,
+      "filesLimit": 0,
+      "filesQuota": 0,
+      "filesUsage": 8647808534,
+      "filesystemName": "gpfs",
+      "isDefaultQuota": false,
+      "objectId": 2,
+      "objectName": "home",
+      "quotaId": 15021,
+      "quotaType": "FILESET"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/nsds" | jq .
+{
+  "nsds": [
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG001VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG002VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG003VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG004VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG005VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG006VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG007VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG008VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG009VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG010VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG011VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG012VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG013VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG014VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG015VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG016VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG017VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG018VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG019VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG001LG020VS001"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG001VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG002VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG003VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG004VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG005VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG006VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG007VS003"
+    },
+    {
+      "fileSystem": "gpfs",
+      "name": "RG003LG008VS003"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}

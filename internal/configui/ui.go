@@ -82,9 +82,10 @@ func (ui *UI) mainMenu() error {
 		fmt.Println("23. collectors.slurm_program")
 		fmt.Println("24. collectors.slurm_global")
 		fmt.Println("25. collectors.slurm_acct")
-		fmt.Println("26. collectors.gpfs_api")
-		fmt.Println("27. collectors.users")
-		fmt.Println("28. collectors.gpfs")
+		fmt.Println("26. collectors.ib_switch_ports")
+		fmt.Println("27. collectors.gpfs_api")
+		fmt.Println("28. collectors.users")
+		fmt.Println("29. collectors.gpfs")
 		fmt.Println()
 		fmt.Println("p. 打印当前配置")
 		fmt.Println("s. 保存")
@@ -142,10 +143,12 @@ func (ui *UI) mainMenu() error {
 		case "25":
 			ui.editSlurmAcct()
 		case "26":
-			ui.editGPFSAPI()
+			ui.editIBSwitch()
 		case "27":
-			ui.editUsers()
+			ui.editGPFSAPI()
 		case "28":
+			ui.editUsers()
+		case "29":
 			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
 		case "p":
 			ui.printConfig()
@@ -764,12 +767,13 @@ func (ui *UI) editSlurm() {
 		fmt.Println("2. scontrol:", s.Scontrol)
 		fmt.Println("3. squeue:", s.Squeue)
 		fmt.Println("4. node_name:", s.NodeName)
-		fmt.Println("5. scheduler_refresh_interval:", s.SchedulerRefreshInterval.Duration)
-		fmt.Println("6. collect_processes:", s.CollectProcesses)
-		fmt.Println("7. include_user_label:", s.IncludeUserLabel)
-		fmt.Println("8. process_discovery.methods")
-		fmt.Println("9. cgroup")
-		fmt.Println("10. user_resolve")
+		fmt.Println("5. scheduler_enabled:", s.SchedulerEnabled)
+		fmt.Println("6. scheduler_refresh_interval:", s.SchedulerRefreshInterval.Duration)
+		fmt.Println("7. collect_processes:", s.CollectProcesses)
+		fmt.Println("8. include_user_label:", s.IncludeUserLabel)
+		fmt.Println("9. process_discovery.methods")
+		fmt.Println("10. cgroup")
+		fmt.Println("11. user_resolve")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -784,19 +788,22 @@ func (ui *UI) editSlurm() {
 			s.NodeName = ui.promptDefault("node_name", s.NodeName)
 			ui.dirty = true
 		case "5":
-			s.SchedulerRefreshInterval.Duration = ui.promptDuration("scheduler_refresh_interval", s.SchedulerRefreshInterval.Duration)
+			s.SchedulerEnabled = ui.promptBool("scheduler_enabled", s.SchedulerEnabled)
 			ui.dirty = true
 		case "6":
-			s.CollectProcesses = ui.promptBool("collect_processes", s.CollectProcesses)
+			s.SchedulerRefreshInterval.Duration = ui.promptDuration("scheduler_refresh_interval", s.SchedulerRefreshInterval.Duration)
 			ui.dirty = true
 		case "7":
-			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
+			s.CollectProcesses = ui.promptBool("collect_processes", s.CollectProcesses)
 			ui.dirty = true
 		case "8":
-			ui.editStringList("methods", &s.ProcessDiscovery.Methods)
+			s.IncludeUserLabel = ui.promptBool("include_user_label", s.IncludeUserLabel)
+			ui.dirty = true
 		case "9":
-			ui.editSlurmCgroup()
+			ui.editStringList("methods", &s.ProcessDiscovery.Methods)
 		case "10":
+			ui.editSlurmCgroup()
+		case "11":
 			ui.editSlurmUserResolve()
 		case "b":
 			return
@@ -887,14 +894,15 @@ func (ui *UI) editSlurmProgram() {
 		fmt.Println("6. squeue:", c.Squeue)
 		fmt.Println("7. scontrol:", c.Scontrol)
 		fmt.Println("8. node_name:", c.NodeName)
-		fmt.Println("9. scontrol_fallback:", c.ScontrolFallback)
-		fmt.Println("10. scontrol_cache_ttl:", c.ScontrolCacheTTL.Duration)
-		fmt.Println("11. scontrol_retry_ttl:", c.ScontrolRetryTTL.Duration)
-		fmt.Println("12. states")
-		fmt.Println("13. cgroup")
-		fmt.Println("14. rules.ignore_bases")
-		fmt.Println("15. rules.exact")
-		fmt.Println("16. rules.regex")
+		fmt.Println("9. scheduler_enabled:", c.SchedulerEnabled)
+		fmt.Println("10. scontrol_fallback:", c.ScontrolFallback)
+		fmt.Println("11. scontrol_cache_ttl:", c.ScontrolCacheTTL.Duration)
+		fmt.Println("12. scontrol_retry_ttl:", c.ScontrolRetryTTL.Duration)
+		fmt.Println("13. states")
+		fmt.Println("14. cgroup")
+		fmt.Println("15. rules.ignore_bases")
+		fmt.Println("16. rules.exact")
+		fmt.Println("17. rules.regex")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -921,23 +929,26 @@ func (ui *UI) editSlurmProgram() {
 			c.NodeName = ui.promptDefault("node_name", c.NodeName)
 			ui.dirty = true
 		case "9":
-			c.ScontrolFallback = ui.promptBool("scontrol_fallback", c.ScontrolFallback)
+			c.SchedulerEnabled = ui.promptBool("scheduler_enabled", c.SchedulerEnabled)
 			ui.dirty = true
 		case "10":
-			c.ScontrolCacheTTL.Duration = ui.promptDuration("scontrol_cache_ttl", c.ScontrolCacheTTL.Duration)
+			c.ScontrolFallback = ui.promptBool("scontrol_fallback", c.ScontrolFallback)
 			ui.dirty = true
 		case "11":
-			c.ScontrolRetryTTL.Duration = ui.promptDuration("scontrol_retry_ttl", c.ScontrolRetryTTL.Duration)
+			c.ScontrolCacheTTL.Duration = ui.promptDuration("scontrol_cache_ttl", c.ScontrolCacheTTL.Duration)
 			ui.dirty = true
 		case "12":
-			ui.editStringList("states", &c.States)
+			c.ScontrolRetryTTL.Duration = ui.promptDuration("scontrol_retry_ttl", c.ScontrolRetryTTL.Duration)
+			ui.dirty = true
 		case "13":
-			ui.editSlurmProgramCgroup()
+			ui.editStringList("states", &c.States)
 		case "14":
-			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+			ui.editSlurmProgramCgroup()
 		case "15":
-			ui.editStringMap("rules.exact", &c.Rules.Exact)
+			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
 		case "16":
+			ui.editStringMap("rules.exact", &c.Rules.Exact)
+		case "17":
 			ui.editSlurmProgramRegexRules()
 		case "b":
 			return
@@ -1115,6 +1126,87 @@ func (ui *UI) editSlurmAcct() {
 		case "6":
 			c.TerminalCachePath = ui.promptDefault("terminal_cache_path", c.TerminalCachePath)
 			ui.dirty = true
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editIBSwitch() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.IBSwitch
+		fmt.Println("collectors.ib_switch_ports")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. command:", c.Command)
+		fmt.Println("3. local_hca:", c.LocalHCA)
+		fmt.Println("4. local_port:", c.LocalPort)
+		fmt.Println("5. mapping_file:", c.MappingFile)
+		fmt.Println("6. max_concurrency:", c.MaxConcurrency)
+		fmt.Println("7. valid_headroom_ratio:", c.ValidHeadroom)
+		fmt.Println("8. switches:", len(c.Switches))
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.ib_switch_ports", &c.CollectorConfig)
+		case "2":
+			c.Command = ui.promptDefault("command", c.Command)
+			ui.dirty = true
+		case "3":
+			c.LocalHCA = ui.promptDefault("local_hca", c.LocalHCA)
+			ui.dirty = true
+		case "4":
+			c.LocalPort = ui.promptDefault("local_port", c.LocalPort)
+			ui.dirty = true
+		case "5":
+			c.MappingFile = ui.promptDefault("mapping_file", c.MappingFile)
+			ui.dirty = true
+		case "6":
+			c.MaxConcurrency = int(ui.promptInt64("max_concurrency", int64(c.MaxConcurrency)))
+			ui.dirty = true
+		case "7":
+			c.ValidHeadroom = ui.promptFloat64("valid_headroom_ratio", c.ValidHeadroom)
+			ui.dirty = true
+		case "8":
+			ui.editIBSwitchTargets()
+		case "b":
+			return
+		}
+	}
+}
+
+func (ui *UI) editIBSwitchTargets() {
+	for {
+		ui.clear()
+		fmt.Println("collectors.ib_switch_ports.switches")
+		for i, sw := range ui.cfg.Collectors.IBSwitch.Switches {
+			fmt.Printf("%d. lid=%s ports=%s\n", i+1, sw.LID, sw.Ports)
+		}
+		fmt.Println("a. 添加")
+		fmt.Println("e. 编辑")
+		fmt.Println("d. 删除")
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "a":
+			lid := ui.prompt("lid")
+			ports := ui.prompt("ports")
+			ui.cfg.Collectors.IBSwitch.Switches = append(ui.cfg.Collectors.IBSwitch.Switches, config.IBSwitchTarget{LID: lid, Ports: ports})
+			ui.dirty = true
+		case "e":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.IBSwitch.Switches))
+			if idx >= 0 {
+				sw := &ui.cfg.Collectors.IBSwitch.Switches[idx]
+				sw.LID = ui.promptDefault("lid", sw.LID)
+				sw.Ports = ui.promptDefault("ports", sw.Ports)
+				ui.dirty = true
+			}
+		case "d":
+			idx := ui.promptIndex(len(ui.cfg.Collectors.IBSwitch.Switches))
+			if idx >= 0 {
+				targets := ui.cfg.Collectors.IBSwitch.Switches
+				ui.cfg.Collectors.IBSwitch.Switches = append(targets[:idx], targets[idx+1:]...)
+				ui.dirty = true
+			}
 		case "b":
 			return
 		}

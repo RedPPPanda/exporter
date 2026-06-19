@@ -10,6 +10,7 @@ import (
 	"node-metrics-exporter/internal/collector/gpfsapi"
 	"node-metrics-exporter/internal/collector/gpu"
 	"node-metrics-exporter/internal/collector/ib"
+	"node-metrics-exporter/internal/collector/ibswitch"
 	"node-metrics-exporter/internal/collector/ipmi"
 	"node-metrics-exporter/internal/collector/netdevstats"
 	"node-metrics-exporter/internal/collector/netstat"
@@ -77,6 +78,7 @@ func Cluster(r *collector.Runner, cfg config.Config) {
 
 	add(slurmglobal.New(cfg.Collectors.SlurmGlobal), cfg.Collectors.SlurmGlobal.CollectorConfig, "cluster")
 	add(slurmacct.New(cfg.Collectors.SlurmAcct), cfg.Collectors.SlurmAcct.CollectorConfig, "cluster")
+	add(ibswitch.New(cfg.Collectors.IBSwitch), cfg.Collectors.IBSwitch.CollectorConfig, "cluster")
 	add(gpfsapi.NewPerfmon(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.CollectorConfig, "cluster")
 	addGPFSAPISub(gpfsapi.NewManagement(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.Management.Enabled, cfg.Collectors.GPFSAPI.Management.RefreshInterval, cfg.Collectors.GPFSAPI.Management.Timeout)
 	addGPFSAPISub(gpfsapi.NewRecoveryGroups(cfg.Collectors.GPFSAPI), cfg.Collectors.GPFSAPI.RecoveryGroups.Enabled, cfg.Collectors.GPFSAPI.RecoveryGroups.RefreshInterval, cfg.Collectors.GPFSAPI.RecoveryGroups.Timeout)

@@ -209,6 +209,7 @@ cluster_ext_slurm_job_state{state="running"} == 1
 | --- | --- | ---: | ---: | --- | --- | --- |
 | `slurm_global` | 启用 | `1m` | `15s` | `cluster` | Slurm 全局 job/node 状态、用户、partition、资源申请 | `1m-5m` |
 | `slurm_acct` | 启用 | `5m` | `30s` | `cluster` | Slurm accounting 中完成/失败/取消/超时/OOM 等终态任务 | `5m-15m` |
+| `ib_switch_ports` | 默认关闭 | `1m` | `2s` | `cluster` | 从交换机 PMA counter 采集指定节点真实 IB 物理端口速率 | `30s-60s` |
 | `gpfs_api` | 默认关闭 | `30s` | `20s` | `cluster` | GPFS perfmon IO/latency | `30s-60s` |
 | `gpfs_api_management` | 随 `gpfs_api.management.enabled` | `5m` | `20s` | `cluster` | GPFS filesystem、fileset、pool 信息 | `5m-15m` |
 | `gpfs_api_recovery_groups` | 随 `gpfs_api.recovery_groups.enabled` | `5m` | `30s` | `cluster` | GPFS recovery group 容量和健康概览 | `5m-15m` |
@@ -901,6 +902,10 @@ node_ext_ib_port_physical_state_id{hca="mlx5_0",port="1",netdev="ib0"} 5
 node_ext_ib_port_rcv_errors_total{hca="mlx5_0",port="1",netdev="ib0"} 0
 node_ext_ib_port_link_down_total{hca="mlx5_0",port="1",netdev="ib0"} 0
 node_ext_ib_port_symbol_error_total{hca="mlx5_0",port="1",netdev="ib0"} 0
+node_ext_ib_port_rcv_bytes_total{hca="mlx5_0",port="1",netdev="ib0"} 123456
+node_ext_ib_port_xmit_bytes_total{hca="mlx5_0",port="1",netdev="ib0"} 234567
+node_ext_ib_port_rcv_bytes_per_second{hca="mlx5_0",port="1",netdev="ib0"} 1048576
+node_ext_ib_port_xmit_bytes_per_second{hca="mlx5_0",port="1",netdev="ib0"} 2097152
 node_ext_ib_source{source="sysfs"} 1
 ```
 
@@ -908,7 +913,164 @@ node_ext_ib_source{source="sysfs"} 1
 
 - `ib_port_up=1` 表示端口处于 ACTIVE/UP 状态。
 - `ib_port_*_total` 来自 `counter_path_templates` 匹配到的 counter 目录，默认是 `/sys/class/infiniband/<hca>/ports/<port>/counters`，用于发现链路错误和端口抖动。
+- `ib_port_rcv_bytes_total` 和 `ib_port_xmit_bytes_total` 来自 `port_rcv_data` / `port_xmit_data`，按 InfiniBand 4-byte word 计数换算为 bytes。`*_bytes_per_second` 由相邻两次采集的差值估算，首次采集不会输出速率。
 - `ib_source` 表示本次采集使用的数据来源。
+
+### 关于节点本机 IB counter 和物理链路线速
+
+当前 `ib` collector 读取的是节点本机 HCA/sysfs 或本地工具暴露的端口计数器。该数据适合观察节点本机 IB/RDMA 活跃度、端口状态和错误，但不应在所有硬件批次上无条件等同于真实物理链路线速。
+
+已验证现象：
+
+- 在 cnode 批次，`/sys/class/infiniband/<hca>/ports/<port>/counters/port_rcv_data` 和 `port_xmit_data` 按 `delta * 4 / dt` 计算后，与 `ib_write_bw` 压测和交换机对端端口 counter 基本一致。
+- 在 anode 批次，节点本机 `port_rcv_data` / `port_xmit_data`、以及 `ethtool -S <ib_netdev>` 中的 mlx5 RDMA vport byte counter 可能明显超过 100G 物理链路上限，并且交换机对端物理端口没有对应增长。因此这类本机 counter 在该批次上不能作为真实物理 IB 线速依据。
+- Linux netdev counter（例如 `/sys/class/net/ibs6/statistics/rx_bytes`）只反映 IPoIB/netdev 层流量；MPI、GPFS 或 NCCL 等 RDMA verbs 流量可能不会完整体现在 netdev 统计中。
+
+因此，监控中应区分两类口径：
+
+- `node_ext_ib_port_*`：节点本机 HCA/sysfs 视角，表示本机 IB/RDMA counter 活跃度和端口状态。
+- 交换机物理端口 counter：真实物理链路线速的推荐来源，尤其适用于本机 counter 已被验证异常的硬件批次。
+
+推荐的真实物理 IB 速率采集方式是从交换机对端物理端口的 PMA counter 读取：
+
+```text
+PortXmitData
+PortRcvData
+PortXmitPkts
+PortRcvPkts
+```
+
+方向关系：
+
+```text
+节点 RX = 交换机端口 PortXmitData
+节点 TX = 交换机端口 PortRcvData
+```
+
+计算方式：
+
+```text
+node_rx_bytes_per_second = delta(switch_port_xmit_data) * 4 / dt
+node_tx_bytes_per_second = delta(switch_port_rcv_data) * 4 / dt
+node_rx_gbps = node_rx_bytes_per_second * 8 / 1e9
+node_tx_gbps = node_tx_bytes_per_second * 8 / 1e9
+```
+
+示例映射：
+
+```text
+anode01 <-> switch lid 4 port 39
+anode01 RX = switch lid 4 port 39 PortXmitData
+anode01 TX = switch lid 4 port 39 PortRcvData
+
+cnode01 <-> switch lid 1 port 51
+cnode01 RX = switch lid 1 port 51 PortXmitData
+cnode01 TX = switch lid 1 port 51 PortRcvData
+```
+
+`ib_switch_ports` 是集中式交换机端口 collector，运行在管理节点或少数采集节点上，而不是部署在每个计算节点。该 collector 按 `switch_lid` 分组批量查询端口，例如：
+
+```bash
+perfquery -x -C mlx5_0 -P 1 4 1-81
+```
+
+输出指标：
+
+```text
+cluster_ext_ib_switch_ports_mappings_loaded
+cluster_ext_ib_switch_ports_mapping_error{reason}
+cluster_ext_ib_switch_ports_query_duration_seconds{sw_lid}
+cluster_ext_ib_switch_ports_query_error{sw_lid}
+cluster_ext_ib_physical_link_speed_gbps{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_rx_bytes_per_second{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_tx_bytes_per_second{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_rx_packets_per_second{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_tx_packets_per_second{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_rate_valid{node="anode01",sw_lid="4",sw_port="39"}
+cluster_ext_ib_physical_collect_error{node="anode01",sw_lid="4",sw_port="39"}
+```
+
+物理上限校验不应截断数值，而应输出 valid/error 状态。例如：
+
+```text
+if calculated_gbps > link_gbps * 1.05:
+    ib_physical_rate_valid = 0
+    ib_physical_collect_error = 1
+else:
+    ib_physical_rate_valid = 1
+    ib_physical_collect_error = 0
+```
+
+### 交换机端口映射表和首次发现
+
+集中式交换机端口 collector 需要一张 `node -> switch_lid/switch_port/link_gbps` 映射表。该映射不建议完全依赖运行时自动猜测，生产上应显式维护并定期校验。
+
+配置形态：
+
+```yaml
+ib_switch_ports:
+  enabled: true
+  interval: 1m0s
+  timeout: 2s
+  command: perfquery
+  local_hca: mlx5_0
+  local_port: "1"
+  mapping_file: /usr/local/etc/node-metrics-exporter/ib-switch-mapping.csv
+  max_concurrency: 3
+  valid_headroom_ratio: 1.05
+  switches:
+    - lid: "4"
+      ports: 1-81
+    - lid: "1"
+      ports: 1-81
+```
+
+`switches` 可选。为空时，collector 会从映射表中的端口自动按 `switch_lid` 压缩为查询范围；如果某些交换机型号不支持逗号或范围语法，可以在 `switches` 中手工指定该交换机可用的端口表达式。
+
+映射表是 CSV，第一行必须包含如下列：
+
+```csv
+node,switch_lid,switch_port,link_gbps
+anode01,4,39,100
+cnode01,1,51,100
+```
+
+这里可以只维护本机 counter 已确认异常、或者需要用交换机物理口径校准的节点。未写入映射表的节点不会输出 `cluster_ext_ib_physical_*` 指标，仍可继续使用节点侧 `node_ext_ib_port_*` 作为本机 HCA/sysfs 口径。
+
+`--config-ui` 可以编辑 `ib_switch_ports` 的基础参数和 `switches`；CSV 映射表仍建议单独维护，便于从资产表、`ibnetdiscover`、`iblinkinfo` 或交换机侧导出结果批量生成。
+
+首次维护建议流程：
+
+1. 用 `ibnetdiscover`、`iblinkinfo`、交换机管理命令或现场资产表生成初始拓扑。
+2. 导出 `node,switch_lid,switch_port,link_gbps` CSV。
+3. 对每类节点抽样做闭环验证：节点本机 HCA、交换机端口、压测工具（如 `ib_write_bw`）三方在同一时间窗口对齐。
+4. 将通过验证的映射表交给 collector 使用。
+5. 后续在更换 HCA、线缆、交换机端口、节点名或 IB fabric 重配后更新映射表。
+
+不同交换机型号、OFED/firmware 版本、`perfquery` 版本可能导致命令输出格式和支持的批量查询能力不同。实现 collector 前应先做一次 discovery：
+
+- 全量列出每台交换机可查询的 LID 和端口范围。
+- 对每台交换机执行一次端口范围查询，保存原始输出样本。
+- 确认 `PortSelect`、`PortXmitData`、`PortRcvData`、`PortXmitPkts`、`PortRcvPkts` 字段格式稳定。
+- 确认批量查询耗时、失败行为和超时设置。
+- 对暂不支持批量查询的型号准备单端口 fallback，但应控制并发和周期。
+
+生产建议：
+
+- 采集周期：30s 或 60s；大规模场景优先 60s。
+- 并发：按交换机分组，建议 3-5 并发起步。
+- 超时：1-2s。
+- 失败重试：最多 1 次。
+- 不建议每个计算节点各自运行 `perfquery` 查询交换机端口。
+
+验证命令：
+
+```bash
+./dist/cluster-metrics-exporter-linux-amd64 --config configs/cluster.yaml --diagnose --diagnose-collector ib_switch_ports --diagnose-command-output
+curl -s http://127.0.0.1:9109/metrics/collectors/ib_switch_ports | grep -E 'cluster_ext_ib_switch_ports|cluster_ext_ib_physical_'
+```
+
+首次采集只会建立 counter 基线，不输出 `*_bytes_per_second` / `*_packets_per_second`；等待一个 `interval` 后第二次采集才会出现速率。
 
 ## edac collector
 
@@ -1207,6 +1369,7 @@ slurm:
   scontrol: "scontrol"
   squeue: "squeue"
   node_name: ""
+  scheduler_enabled: false
   scheduler_refresh_interval: 300s
   collect_processes: true
   include_user_label: true
@@ -1247,12 +1410,13 @@ slurm:
 - `scontrol`：`scontrol` 命令路径。
 - `squeue`：`squeue` 命令路径。
 - `node_name`：Slurm 节点名。为空时使用系统 hostname。
-- `scheduler_refresh_interval`：节点侧访问 Slurm 管理端的最小间隔。`scontrol show node` 和 `squeue -w <node>` 结果会在 exporter 内存里缓存，默认 300s，避免 1000 节点规模下每 30s 放大查询压力。
+- `scheduler_enabled`：是否在节点侧访问 Slurm 管理端。默认 `false`，只从本机 cgroup 和 `/proc` 采集作业事实，避免每个计算节点执行 `squeue/scontrol`。
+- `scheduler_refresh_interval`：`scheduler_enabled: true` 时访问 Slurm 管理端的最小间隔。`scontrol show node` 和 `squeue -w <node>` 结果会在 exporter 内存里缓存，默认 300s。
 - `collect_processes`：是否采集本节点 Slurm 作业进程级指标。
 - `include_user_label`：是否在 Slurm job/process 指标里带 `user` label。这里的 user 来自 Slurm 或 UID 解析，不是 users collector 的登录状态判断。
 - `process_discovery.methods`：作业进程发现顺序。默认先 `cgroup`，无结果再回退 `environ`。
 - `cgroup.enabled`：是否启用 Slurm cgroup 进程发现。
-- 进程级指标默认只展开 `squeue -w <node> -t RUNNING` 仍认为运行中的 job。cgroup 里残留但 Slurm 不再认为运行的 job 会输出 stale 指标，不再展开成大量 `processes=0`、`rss=0` 的历史 job 指标。
+- `scheduler_enabled: false` 时，进程级指标默认展开本机 Slurm cgroup 中仍有进程的 job；`scheduler_enabled: true` 时，只展开 `squeue -w <node> -t RUNNING` 仍认为运行中的 job。cgroup 里残留但 Slurm 不再认为运行的 job 会输出 stale 指标。
 - `cgroup.roots`：Slurm cgroup 搜索根路径，不同集群可以按实际路径调整。
 - `cgroup.max_walk_depth`：每个 root 的最大递归深度，默认 10，防止兜底 root 扫描过深。
 - `cgroup.job_dir_patterns`：从 cgroup 路径中提取 job id 的正则，取第一个捕获组。
@@ -1265,7 +1429,14 @@ slurm:
 - `user_resolve.uid_negative_cache_ttl`：UID 解析失败时的短缓存有效期。默认 5m。
 - `user_resolve.uid_lookup_command`：UID 兜底解析命令，默认 `getent`。为空时不查 NSS/LDAP，直接使用 UID 字符串。
 
-节点状态来源：
+本地作业信息来源：
+
+- 优先使用 Slurm cgroup 的 `cgroup.procs/tasks`，并保留文件中的 PID 顺序。
+- 对每个 job，优先读取前两个 PID 的 `/proc/<pid>/cmdline` 和 `/proc/<pid>/environ`。第一个 PID 通常对应 batch shell/script，第二个 PID 通常对应用户实际执行程序；第二个 PID 的完整 cmdline 会通过 `slurm_job_local_info` 的 `second_cmdline` label 输出。
+- 如果前两个 PID 完全没有可用信息，再回退到全 PID 扫描，并用 `SLURM_TASK_PID` 辅助定位 batch/script 入口。
+- 本地信息会尽量提取 `SLURM_JOB_USER`、`SLURM_JOB_NAME`、`SLURM_JOB_PARTITION`、`SLURM_JOB_QOS`、`SLURM_SUBMIT_DIR`、`SLURM_SUBMIT_HOST`、`SLURM_NTASKS`、`SLURM_CPUS_ON_NODE`、`SLURM_JOB_NODELIST` 等环境变量。
+
+调度端节点状态来源（仅 `scheduler_enabled: true`）：
 
 ```bash
 scontrol show node <node>
@@ -1288,10 +1459,11 @@ squeue -h -w <node> -t RUNNING -o "%i|%u"
 用户解析优先级：
 
 1. 内存里的 `job_id -> user` 缓存。
-2. 调度端快照刷新时，通过按节点过滤的 `squeue` 同步当前 running job 用户映射。
-3. 如果 Slurm 没返回该 job，则从进程 `/proc/<pid>/status` 取 UID。
-4. UID 通过 `getent passwd <uid>` 解析用户名，并按 `uid_cache_ttl` 缓存。
-5. 如果解析失败，按 `uid_negative_cache_ttl` 缓存 UID 字符串，避免频繁打 NSS/LDAP。
+2. 本机 `/proc/<pid>/environ` 中的 `SLURM_JOB_USER`、`USER`、`LOGNAME`。
+3. `scheduler_enabled: true` 时，通过按节点过滤的 `squeue` 同步当前 running job 用户映射。
+4. 如果仍没有用户，则从进程 `/proc/<pid>/status` 取 UID。
+5. UID 通过 `getent passwd <uid>` 解析用户名，并按 `uid_cache_ttl` 缓存。
+6. 如果解析失败，按 `uid_negative_cache_ttl` 缓存 UID 字符串，避免频繁打 NSS/LDAP。
 
 作业进程发现逻辑：
 
@@ -1403,6 +1575,7 @@ slurm_program:
   squeue: "squeue"
   scontrol: "scontrol"
   node_name: ""
+  scheduler_enabled: false
   scontrol_fallback: true
   scontrol_cache_ttl: 24h
   scontrol_retry_ttl: 1m
@@ -1441,7 +1614,7 @@ slurm_program:
         program: "vasp"
 ```
 
-`slurm_program` 的 `squeue` 默认也按本节点过滤：
+默认 `scheduler_enabled: false`，不执行 `squeue/scontrol`，本机 cgroup 中仍有进程的 job 会被视为 running。若显式启用调度端查询，`squeue` 会按本节点过滤：
 
 ```bash
 squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
@@ -1449,16 +1622,18 @@ squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 
 其中 `<US>` 是 ASCII Unit Separator 控制字符。代码侧不用可见的 `|` 作为字段分隔，避免用户 job name 等字段里包含 `|` 时把行解析错位。
 
-这样不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
+这样即使启用调度端查询，也不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
 
 识别逻辑：
 
 - 优先从 Slurm cgroup 的 `cgroup.procs/tasks` 定位 job -> pid。
+- 保留 `cgroup.procs/tasks` 文件中的 PID 顺序；第一个 PID 通常是 batch shell/script，第二个 PID 通常是用户实际执行程序。
 - cgroup 无结果时，回退扫描 `/proc/<pid>/environ` 中的 `SLURM_JOB_ID`。
 - 对每个 PID 读取 `/proc/<pid>/exe`、`cmdline`、`comm`。
 - 跳过 `ignore_bases` 中的包装进程，并检查 `cmdline` 里的所有参数，识别 `mpirun vasp_std`、`python xxx.py` 这类多层启动。
+- 无论程序分类结果如何，第二个 PID 的完整原始 cmdline 都会通过 `slurm_program_job_command_info` 的 `second_cmdline` label 输出。
 - 先按 `rules.exact` 精确映射，再按 `rules.regex` 正则映射；同一个 job 会选择得分最高的真实程序，而不是随机取第一个 PID。
-- 如果仍识别为 `other`，且 `scontrol_fallback` 开启，会对该 job 执行一次 `scontrol show job -d <job_id>`，从 `Command/WorkDir/JobName/StdOut/StdErr` 辅助识别并缓存。
+- 如果仍识别为 `other`，且 `scheduler_enabled` 与 `scontrol_fallback` 都开启，会对该 job 执行一次 `scontrol show job -d <job_id>`，从 `Command/WorkDir/JobName/StdOut/StdErr` 辅助识别并缓存。
 - 解释器类作业默认归为 `python/r/java/matlab`，不把脚本名放入 `program` 标签。
 
 采集内容：
@@ -1468,6 +1643,7 @@ node_ext_slurm_program_jobs{program="vasp",user="alice",state="running"}
 node_ext_slurm_program_processes{program="vasp",user="alice",state="running"}
 node_ext_slurm_program_job_info{job_id="12345",program="vasp",user="alice",state="running"}
 node_ext_slurm_program_job_processes{job_id="12345",program="vasp",user="alice",state="running"}
+node_ext_slurm_program_job_command_info{job_id="12345",second_cmdline="mpirun ./zhouxh"}
 node_ext_slurm_program_jobs_discovered
 node_ext_slurm_program_jobs_running_discovered
 node_ext_slurm_program_detect_source_jobs{source="process:exact"}
@@ -1663,10 +1839,10 @@ slurm_acct:
 执行命令：
 
 ```bash
-sacct -S <start> -a --format=JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
+sacct -S <start> -a --state=<include_states> --format=JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
 ```
 
-如果现场 `sacct` 不支持 `ArrayJobID/ArrayTaskID` 或 `--delimiter`，collector 会回退到旧字段或 `--parsable2` 默认 `|` 分隔，并通过字段数和状态校验跳过异常行。
+collector 会优先把 `include_states` 下推给 `sacct --state`，避免先拉取所有作业再在 exporter 内过滤；`OOM` 是 exporter 兼容别名，不会传给 `sacct --state`。如果现场 `sacct` 不支持 `ArrayJobID/ArrayTaskID`、`--delimiter` 或某些 state 参数，collector 会回退到旧字段、默认 `|` 分隔或无 state 过滤，并通过字段数和状态校验跳过异常行。
 
 采集内容：
 
@@ -1689,6 +1865,7 @@ cluster_ext_slurm_acct_parse_bad_rows_total
 
 - `since` 支持 Go duration，例如 `24h`；也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
 - `include_states` 控制哪些终态作业写入缓存；同一个 job_id 写入缓存后，在 `terminal_cache_ttl` 内不会重复从 `sacct` 展开。
+- 大集群上如果 `slurm_acct` 超时，优先缩短 `since`、增大 `timeout`，并确认诊断输出里的 `sacct` 命令带有 `--state`。该过滤能显著降低 accounting 查询输出量。
 - Slurm 官方终态 base state 包括 `BOOT_FAIL/CANCELLED/COMPLETED/DEADLINE/FAILED/NODE_FAIL/OUT_OF_MEMORY/PREEMPTED/TIMEOUT`。`PENDING/RUNNING/SUSPENDED` 不是终态。
 - 由于 `sacct/squeue` 有时会把 flag 作为 state 展示，默认还兼容缓存 `LAUNCH_FAILED/RECONFIG_FAIL/REVOKED/SPECIAL_EXIT`，以及现场常见的 `OOM` 简写。
 - `terminal_cache_path` 是终态作业缓存落盘路径。老配置缺少该字段时会自动使用默认路径；设置为 `"-"` 可禁用落盘。
@@ -1966,6 +2143,43 @@ export GPFS_API_PASSWORD='your-password'
 
 `--diagnose` 会显示实际请求的 URL、耗时、返回字节数和错误；metrics 仍输出到 stdout。
 `headers` 和 `query_groups` 也可以通过 `--config-ui` 交互式编辑。
+
+### GPFS IO 和 IB 物理速率联动定位
+
+GPFS API 能提供集群级和节点级 GPFS IO：
+
+```text
+cluster_ext_gpfs_api_node_read_bps{cluster,node}
+cluster_ext_gpfs_api_node_write_bps{cluster,node}
+```
+
+在 GPFS 走 IB 的集群中，可以将 GPFS 节点级 IO、IB 物理端口速率和节点侧 Slurm 本地任务信息放在同一 Grafana 视图里做近似定位：
+
+1. 先用 `cluster_ext_gpfs_api_node_read_bps` / `cluster_ext_gpfs_api_node_write_bps` 找出 GPFS IO 高的节点。
+2. 再用交换机物理端口 counter 计算出的 `cluster_ext_ib_physical_rx_bytes_per_second` / `cluster_ext_ib_physical_tx_bytes_per_second` 判断该节点真实 IB 物理链路是否同步升高。
+3. 最后用节点侧 `node_ext_slurm_job_local_info`、`node_ext_slurm_program_job_command_info`、`node_ext_slurm_job_processes` 和 `/proc/<pid>/io` 聚合指标查看当时有哪些 job/user/program。
+
+方向通常可按如下理解：
+
+```text
+计算节点读 GPFS -> 节点 IB RX 增加 -> 交换机对端 PortXmitData 增加
+计算节点写 GPFS -> 节点 IB TX 增加 -> 交换机对端 PortRcvData 增加
+```
+
+注意事项：
+
+- IB 物理链路流量不等于 GPFS 流量。MPI、NCCL、UCX/libfabric、RDMA verbs、GPFS 都可能共享同一 IB fabric。
+- 如果 GPFS API 只有 1-2 GB/s，而 IB 物理链路明显更高，应优先怀疑 MPI/RDMA 计算通信，而不是 GPFS。
+- 当前 exporter 的 Slurm `/proc/<pid>/io` 指标只能做用户/job 的文件 IO 近似归因，不能严格代表 GPFS 用户级归因。
+- 如果同一节点同时存在多个 job/user，只能给候选列表和相关性判断；严格 per-user GPFS 归因需要 GPFS 原生用户维度指标或额外 tracing/eBPF 方案。
+
+建议 Grafana 上区分三类面板：
+
+- GPFS 节点 IO：`cluster_ext_gpfs_api_node_*_bps`
+- 真实 IB 物理链路：`cluster_ext_ib_physical_*`
+- 节点本机任务上下文：`node_ext_slurm_*`、`node_ext_slurm_program_*`
+
+不要把 `node_ext_ib_port_*` 直接作为所有节点的真实物理线速依据；它是节点本机 HCA/sysfs 视角，部分硬件/驱动批次可能与交换机物理端口口径不一致。
 
 ## gpfs collector
 

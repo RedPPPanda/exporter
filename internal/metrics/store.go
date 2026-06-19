@@ -83,7 +83,7 @@ func (s *Store) RenderSources(sources []string) string {
 			include[source] = true
 		}
 	}
-	var out []string
+	var b strings.Builder
 	for _, group := range []map[string][]Metric{s.status, s.bySource} {
 		keys := make([]string, 0, len(group))
 		for k := range group {
@@ -95,12 +95,12 @@ func (s *Store) RenderSources(sources []string) string {
 		sort.Strings(keys)
 		for _, k := range keys {
 			for _, m := range group[k] {
-				out = append(out, s.renderMetric(m))
+				b.WriteString(s.renderMetric(m))
+				b.WriteByte('\n')
 			}
 		}
 	}
-	sort.Strings(out)
-	return strings.Join(out, "\n") + "\n"
+	return b.String()
 }
 
 func (s *Store) renderMetric(m Metric) string {

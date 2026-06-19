@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -171,25 +172,58 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) queryAccounting(ctx context.Context, start string) (string, func(string, int) ([]string, bool), accountingFormat, error) {
+	if raw, split, format, err := c.queryAccountingWithStateFilter(ctx, start, true); err == nil {
+		return raw, split, format, nil
+	}
+	return c.queryAccountingWithStateFilter(ctx, start, false)
+}
+
+func (c *Collector) queryAccountingWithStateFilter(ctx context.Context, start string, filterStates bool) (string, func(string, int) ([]string, bool), accountingFormat, error) {
 	arrayFields := "JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
-	args := []string{"-S", start, "-a", "--format=" + arrayFields, "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
+	baseArgs := c.sacctBaseArgs(start, filterStates)
+	args := append(append([]string{}, baseArgs...), "--format="+arrayFields, "--parsable2", "--noheader", "--delimiter="+slurmparse.Separator)
 	raw, err := collector.RunCommand(ctx, c.sacct, args...)
 	if err == nil {
 		return raw, slurmparse.SplitExact, accountingArray, nil
 	}
-	raw, err = collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format="+arrayFields, "--parsable2", "--noheader")
+	args = append(append([]string{}, baseArgs...), "--format="+arrayFields, "--parsable2", "--noheader")
+	raw, err = collector.RunCommand(ctx, c.sacct, args...)
 	if err == nil {
 		return raw, slurmparse.SplitPipeExact, accountingArray, nil
 	}
 
 	fields := "JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
-	args = []string{"-S", start, "-a", "--format=" + fields, "--parsable2", "--noheader", "--delimiter=" + slurmparse.Separator}
+	args = append(append([]string{}, baseArgs...), "--format="+fields, "--parsable2", "--noheader", "--delimiter="+slurmparse.Separator)
 	raw, err = collector.RunCommand(ctx, c.sacct, args...)
 	if err == nil {
 		return raw, slurmparse.SplitExact, accountingLegacy, nil
 	}
-	raw, err = collector.RunCommand(ctx, c.sacct, "-S", start, "-a", "--format="+fields, "--parsable2", "--noheader")
+	args = append(append([]string{}, baseArgs...), "--format="+fields, "--parsable2", "--noheader")
+	raw, err = collector.RunCommand(ctx, c.sacct, args...)
 	return raw, slurmparse.SplitPipeExact, accountingLegacy, err
+}
+
+func (c *Collector) sacctBaseArgs(start string, filterStates bool) []string {
+	args := []string{"-S", start, "-a"}
+	if filterStates {
+		if states := c.sacctStateFilter(); states != "" {
+			args = append(args, "--state="+states)
+		}
+	}
+	return args
+}
+
+func (c *Collector) sacctStateFilter() string {
+	states := make([]string, 0, len(c.includeStates))
+	for state := range c.includeStates {
+		state = strings.ToUpper(strings.TrimSpace(state))
+		if state == "" || state == "OOM" {
+			continue
+		}
+		states = append(states, state)
+	}
+	sort.Strings(states)
+	return strings.Join(states, ",")
 }
 
 func accountingExpectedFields(format accountingFormat) int {

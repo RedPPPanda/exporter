@@ -96,6 +96,17 @@ func TestParseAccountingRowArrayLabels(t *testing.T) {
 	}
 }
 
+func TestSacctStateFilterSkipsOOMAlias(t *testing.T) {
+	c := &Collector{includeStates: map[string]bool{
+		"FAILED":        true,
+		"OOM":           true,
+		"OUT_OF_MEMORY": true,
+	}}
+	if got, want := c.sacctStateFilter(), "FAILED,OUT_OF_MEMORY"; got != want {
+		t.Fatalf("sacctStateFilter()=%q, want %q", got, want)
+	}
+}
+
 func assertMetric(t *testing.T, ms []metrics.Metric, name, jobID string) {
 	t.Helper()
 	for _, m := range ms {

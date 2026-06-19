@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/config"
@@ -18,6 +19,8 @@ type Collector struct {
 	prefer               string
 	sysfsBasePath        string
 	counterPathTemplates []string
+	prev                 map[string]portSample
+	prevAt               time.Time
 }
 
 type port struct {
@@ -25,6 +28,13 @@ type port struct {
 	up                                        float64
 	stateID, physStateID                      float64
 	rcvErrors, linkDowned, symbolErrors       float64
+	rcvBytes, xmitBytes                       float64
+	hasTrafficCounters                        bool
+}
+
+type portSample struct {
+	rcvBytes  float64
+	xmitBytes float64
 }
 
 func New(cfg config.IBConfig) *Collector {
@@ -41,6 +51,7 @@ func New(cfg config.IBConfig) *Collector {
 		prefer:               strings.ToLower(cfg.Prefer),
 		sysfsBasePath:        cfg.SysfsBasePath,
 		counterPathTemplates: cfg.CounterPathTemplates,
+		prev:                 map[string]portSample{},
 	}
 }
 
@@ -48,6 +59,9 @@ func (c *Collector) Name() string { return "ib" }
 
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	ports, source := c.collect(ctx)
+	now := time.Now()
+	elapsed := now.Sub(c.prevAt).Seconds()
+	next := map[string]portSample{}
 	var out []metrics.Metric
 	out = append(out, metrics.Metric{Name: "ib_source", Labels: map[string]string{"source": source}, Value: 1})
 	for _, p := range ports {
@@ -71,7 +85,25 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		if p.symbolErrors >= 0 {
 			out = append(out, metrics.Metric{Name: "ib_port_symbol_error_total", Labels: labels, Value: p.symbolErrors})
 		}
+		if p.hasTrafficCounters {
+			out = append(out,
+				metrics.Metric{Name: "ib_port_rcv_bytes_total", Labels: labels, Value: p.rcvBytes},
+				metrics.Metric{Name: "ib_port_xmit_bytes_total", Labels: labels, Value: p.xmitBytes},
+			)
+			key := p.hca + "\xff" + p.port + "\xff" + p.netdev
+			if prev, ok := c.prev[key]; ok && elapsed > 0 {
+				if p.rcvBytes >= prev.rcvBytes {
+					out = append(out, metrics.Metric{Name: "ib_port_rcv_bytes_per_second", Labels: labels, Value: (p.rcvBytes - prev.rcvBytes) / elapsed})
+				}
+				if p.xmitBytes >= prev.xmitBytes {
+					out = append(out, metrics.Metric{Name: "ib_port_xmit_bytes_per_second", Labels: labels, Value: (p.xmitBytes - prev.xmitBytes) / elapsed})
+				}
+			}
+			next[key] = portSample{rcvBytes: p.rcvBytes, xmitBytes: p.xmitBytes}
+		}
 	}
+	c.prev = next
+	c.prevAt = now
 	return out, nil
 }
 
@@ -113,11 +145,13 @@ func (c *Collector) fromSysfs() ([]port, error) {
 	}
 	var out []port
 	for _, e := range entries {
-		if !e.IsDir() {
+		hca := e.Name()
+		hcaPath := filepath.Join(base, hca)
+		info, err := os.Stat(hcaPath)
+		if err != nil || !info.IsDir() {
 			continue
 		}
-		hca := e.Name()
-		portsDir := filepath.Join(base, hca, "ports")
+		portsDir := filepath.Join(hcaPath, "ports")
 		portEntries, err := os.ReadDir(portsDir)
 		if err != nil {
 			continue
@@ -131,14 +165,19 @@ func (c *Collector) fromSysfs() ([]port, error) {
 			phys := readFirst(filepath.Join(portsDir, portID, "phys_state"))
 			rate := readFirst(filepath.Join(portsDir, portID, "rate"))
 			counterDir := c.counterDir(base, hca, portID)
+			rcvBytes, hasRcv := readDataCounterBytes(filepath.Join(counterDir, "port_rcv_data"))
+			xmitBytes, hasXmit := readDataCounterBytes(filepath.Join(counterDir, "port_xmit_data"))
 			out = append(out, port{
 				hca: hca, port: portID, netdev: firstNetdev(filepath.Join(base, hca, "device", "net")),
 				state: state, physState: phys, rate: rate, up: upFromState(state),
-				stateID:      leadingNumber(state),
-				physStateID:  leadingNumber(phys),
-				rcvErrors:    readCounter(filepath.Join(counterDir, "port_rcv_errors")),
-				linkDowned:   readCounter(filepath.Join(counterDir, "link_downed")),
-				symbolErrors: readCounter(filepath.Join(counterDir, "symbol_error")),
+				stateID:            leadingNumber(state),
+				physStateID:        leadingNumber(phys),
+				rcvErrors:          readCounter(filepath.Join(counterDir, "port_rcv_errors")),
+				linkDowned:         readCounter(filepath.Join(counterDir, "link_downed")),
+				symbolErrors:       readCounter(filepath.Join(counterDir, "symbol_error")),
+				rcvBytes:           rcvBytes,
+				xmitBytes:          xmitBytes,
+				hasTrafficCounters: hasRcv || hasXmit,
 			})
 		}
 	}
@@ -265,4 +304,12 @@ func readCounter(path string) float64 {
 		return -1
 	}
 	return value
+}
+
+func readDataCounterBytes(path string) (float64, bool) {
+	value := readCounter(path)
+	if value < 0 {
+		return 0, false
+	}
+	return value * 4, true
 }

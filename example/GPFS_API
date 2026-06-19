@@ -1,0 +1,264 @@
+Method	API Path	English Function	Chinese Function
+GET	/scalemgmt/v2/access	Get details about your access token. If you are a security administrator a list of all access tokens is returned	获取访问令牌详情；安全管理员可返回所有访问令牌列表
+POST	/scalemgmt/v2/access	Request access to this API	申请API访问权限
+GET	/scalemgmt/v2/access/acls	List all REST API access control lists (ACLs)	列出所有REST API访问控制列表(ACL)
+DELETE	/scalemgmt/v2/access/acls/{userGroup}	Delete all REST API ACL entries of a user group	删除指定用户组的全部API ACL条目
+GET	/scalemgmt/v2/access/acls/{userGroup}	List the REST API access control list (ACL) of a user group	列出指定用户组的API访问控制列表
+POST	/scalemgmt/v2/access/acls/{userGroup}	Copy the ACL entries from another user group	从其他用户组复制ACL条目
+PUT	/scalemgmt/v2/access/acls/{userGroup}	Add a new REST API ACL entry for a user group	为用户组新增API ACL条目
+DELETE	/scalemgmt/v2/access/acls/{userGroup}/entry/{entryId}	Delete a REST API ACL entry of a user group	删除用户组指定ID的ACL条目
+GET	/scalemgmt/v2/access/status	Get status about your access token	获取访问令牌状态
+GET	/scalemgmt/v2/bucket	Get all local bucket definition	获取所有本地存储桶定义
+PUT	/scalemgmt/v2/bucket/keys	Set or change keys for a bucket	设置或修改存储桶密钥
+DELETE	/scalemgmt/v2/bucket/keys/{bucketName}	Delete local bucket definition with keys	删除带密钥的本地存储桶定义
+GET	/scalemgmt/v2/ces/addresses	Get listing of CES Addresses	获取CES（集群弹性服务）地址列表
+GET	/scalemgmt/v2/ces/addresses/{cesAddress}	Get detailed information about a CES Address	获取指定CES地址详情
+GET	/scalemgmt/v2/ces/services	Get listing of CES Services	获取CES服务列表
+GET	/scalemgmt/v2/ces/services/{service}	Get detailed information about a CES Service	获取指定CES服务详情
+GET	/scalemgmt/v2/cliauditlog	Retrieve a list of executed CLI commands	获取已执行CLI命令列表
+GET	/scalemgmt/v2/cluster	Get current configuration information	获取集群当前配置信息
+GET	/scalemgmt/v2/components/elements	Get listing of component elements	获取组件元素列表
+GET	/scalemgmt/v2/components/elements/{componentId}	Get detailed information about a element	获取指定组件元素详情
+GET	/scalemgmt/v2/components/specifications	Get listing of component specification	获取组件规格列表
+GET	/scalemgmt/v2/config	Get cluster config	获取集群配置
+PUT	/scalemgmt/v2/config	Change an attribute value of the GPFS config	修改GPFS配置属性值
+DELETE	/scalemgmt/v2/das/accounts	Delete Account using uid and gid	通过UID/GID删除DAS账户
+GET	/scalemgmt/v2/das/accounts	GET Account using uid and gid	通过UID/GID获取DAS账户
+POST	/scalemgmt/v2/das/accounts	Create new account	创建DAS新账户
+PUT	/scalemgmt/v2/das/accounts	Update account	更新DAS账户
+DELETE	/scalemgmt/v2/das/accounts/{name}	Delete Account using name	通过名称删除DAS账户
+GET	/scalemgmt/v2/das/accounts/{name}	GET Account using name	通过名称获取DAS账户
+GET	/scalemgmt/v2/das/exports	GET Exports	获取DAS导出配置
+POST	/scalemgmt/v2/das/exports	Create new export	创建DAS导出配置
+DELETE	/scalemgmt/v2/das/exports/{name}	Delete Export	删除指定DAS导出配置
+GET	/scalemgmt/v2/das/exports/{name}	GET Exports	获取指定DAS导出配置
+GET	/scalemgmt/v2/das/services	Service successfully retrieved	获取DAS(S3)服务状态
+POST	/scalemgmt/v2/das/services	S3 service Enabled	启用S3服务
+PUT	/scalemgmt/v2/das/services	Accepted	更新DAS服务配置
+DELETE	/scalemgmt/v2/das/services/{name}	Accepted	删除指定DAS服务
+GET	/scalemgmt/v2/das/services/{name}	Service successfully retrieved	获取指定DAS服务状态
+GET	/scalemgmt/v2/diagnostic/snap	List GPFS snap files	列出GPFS诊断快照文件
+POST	/scalemgmt/v2/diagnostic/snap	Create new GPFS snap file	创建GPFS诊断快照
+DELETE	/scalemgmt/v2/diagnostic/snap/{snapPath}	Delete snap file	删除指定快照文件
+GET	/scalemgmt/v2/diagnostic/snap/{snapPath}	Download snap file	下载指定快照文件
+PUT	/scalemgmt/v2/diagnostic/snap/{snapPath}/pmr/{pmrID}	Upload snap file to PMR	将快照上传至PMR
+GET	/scalemgmt/v2/encryption/clients	Get detailed information about a clients	获取加密客户端详情
+POST	/scalemgmt/v2/encryption/clients	Creates a key client to communicate with the RKM server	创建密钥客户端与RKM服务器通信
+PUT	/scalemgmt/v2/encryption/clients	Replaces an expired or unexpired client certificate with a new one	更新密钥客户端证书
+PUT	/scalemgmt/v2/encryption/clients/deregister	DeRegisters a key client to a tenant	注销密钥客户端租户绑定
+POST	/scalemgmt/v2/encryption/clients/register	Registers a key client to a tenant	注册密钥客户端租户绑定
+DELETE	/scalemgmt/v2/encryption/clients/{clientName}	Delete the specified key client	删除指定密钥客户端
+GET	/scalemgmt/v2/encryption/keys	Displays information about the encryption keys in a tenant	显示租户加密密钥信息
+POST	/scalemgmt/v2/encryption/keys	Creates encryption keys in a tenant	在租户中创建加密密钥
+GET	/scalemgmt/v2/encryption/rkms	Displays information about all the RKM stanzas	显示所有RKM配置段信息
+GET	/scalemgmt/v2/encryption/servers	Displays information about RKM servers	显示RKM服务器信息
+POST	/scalemgmt/v2/encryption/servers	Adds an RKM server connection to the cluster	添加RKM服务器连接
+PUT	/scalemgmt/v2/encryption/servers	Update an RKM server connection	更新RKM服务器连接
+DELETE	/scalemgmt/v2/encryption/servers/{serverName}	Delete the specified RKM key server	删除指定RKM密钥服务器
+DELETE	/scalemgmt/v2/encryption/tenants	Manages tenants on RKM servers	删除RKM服务器租户
+GET	/scalemgmt/v2/encryption/tenants	Displays information about tenants and RKM servers	显示租户与RKM服务器信息
+POST	/scalemgmt/v2/encryption/tenants	Manages tenants on RKM servers	创建/管理RKM服务器租户
+GET	/scalemgmt/v2/filesystems	List of filesystems in the cluster	列出集群文件系统
+POST	/scalemgmt/v2/filesystems/{fileSystemName}/vdiskset/{vdiskset}	Adds Spectrum Scale RAID vdisk sets to file systems	为文件系统添加RAID虚拟磁盘组
+POST	/scalemgmt/v2/filesystems/{fileSystemPath}/loopbackDevice/attach/{fileName}/nodes/{name}	Attach loopdevice	挂载回环设备
+DELETE	/scalemgmt/v2/filesystems/{fileSystemPath}/loopbackDevice/detach/{fileName}/nodes/{name}	Detach loopdevice	卸载回环设备
+GET	/scalemgmt/v2/filesystems/{fileSystemPath}/loopbackDevice/{fileName}/nodes/{name}	List loopdevice associated with given file	查看指定文件关联的回环设备
+GET	/scalemgmt/v2/filesystems/{filesystemName}	Get detailed information about a filesystem	获取文件系统详情
+GET	/scalemgmt/v2/filesystems/{filesystemName}/acl/{path}	Get access control list of file/directory	获取文件/目录ACL
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/acl/{path}	Write access control list of file/directory	设置文件/目录ACL
+GET	/scalemgmt/v2/filesystems/{filesystemName}/afm/state	List afm state in a file system	获取文件系统AFM状态
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/audit	Enable/Disable/Update filesystem auditing	启用/禁用/更新文件系统审计
+GET	/scalemgmt/v2/filesystems/{filesystemName}/directory/snapDir	Gets details of the snapshot directories	获取快照目录详情
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/directory/{path}	Remove a directory from GPFS	删除GPFS目录
+GET	/scalemgmt/v2/filesystems/{filesystemName}/directory/{path}	Display detailed information about given directory	查看目录详情
+POST	/scalemgmt/v2/filesystems/{filesystemName}/directory/{path}	Creates a new directory on GPFS	创建GPFS目录
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/directoryCopy/{sourcePath}	Copy a directory on GPFS	复制GPFS目录
+GET	/scalemgmt/v2/filesystems/{filesystemName}/disks	Get listing of disks	获取文件系统磁盘列表
+GET	/scalemgmt/v2/filesystems/{filesystemName}/disks/{diskName}	Get detailed information about a disk	获取磁盘详情
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/file/{path}	Remove a File from GPFS	删除GPFS文件
+GET	/scalemgmt/v2/filesystems/{filesystemName}/file/{path}	Display detailed information about given File	查看文件详情
+POST	/scalemgmt/v2/filesystems/{filesystemName}/file/{path}/fileSize/{size}	Creates a new file on GPFS	创建指定大小的GPFS文件
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filePath/{filePath}/diagnostic	Checks for GPFS filesystem corruptions	检查文件系统损坏
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets	Get listing of filesets	获取文件集列表
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets	Create a new fileset	创建文件集
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/cos	Create a new COS related fileset	创建对象存储关联文件集
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}	Delete a fileset	删除文件集
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}	Get detailed information about a fileset	获取文件集详情
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}	Change an existing fileset	修改文件集
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/afmctl	AFM control functions	执行AFM控制操作
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos	Delete AFM to COS fileset	删除对象存储AFM文件集
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/directory	Create COS related directory in fileset	在文件集创建对象存储目录
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/download	Download files from Object Store	从对象存储下载文件
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/downloadStats	Show download progress	查看文件下载进度
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/evict	Evict files from Object Store	清理对象存储文件
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/upload	Upload files to Object Store	上传文件至对象存储
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/cos/uploadStats	Shows upload progress	查看文件上传进度
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/directory/{path}	Remove directory from fileset	删除文件集目录
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/directory/{path}	Creates directory on fileset	在文件集创建目录
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/directoryCopy/{sourcePath}	Copy directory on GPFS	复制文件集目录
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/link	Unlink fileset	解除文件集链接
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/link	Link fileset	链接文件集
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/psnaps	Create AFM peer snapshot	创建AFM对等快照
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/psnaps/{snapshotName}	Delete AFM peer snapshot	删除AFM对等快照
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/quotadefaults	List quota defaults	查看默认配额配置
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/quotadefaults	Set quota defaults(USR/GRP/FILESET)	设置用户/组/文件集默认配额
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/quotadefaults	Enable/Disable quota defaults	启用/禁用默认配额
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/quotas	List quotas	查看配额
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/quotas	Set quota limits/grace settings	设置配额限制与宽限期
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshotCopy/{snapshotName}	Copy snapshot	复制快照
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshotCopy/{snapshotName}/path/{sourcePath}	Copy directory from snapshot	从快照复制目录
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshots	List snapshots for fileset	列出文件集快照
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshots	Create new snapshot	创建快照
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshots/latest	List latest snapshot	查看最新快照
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshots/{snapshotName}	Delete snapshot	删除快照
+GET	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/snapshots/{snapshotName}	Read snapshot	查看快照详情
+POST	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/symlink/{linkPath}	Create symlink for fileset	创建文件集软链接
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/symlink/{path}	Remove symlink from fileset	删除文件集软链接
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/filesets/{filesetName}/watch	Enable/Disable filesystem watch for fileset	启用/禁用文件集监控
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/maintenanceMode/{maintenanceModeOption}	Change filesystem maintenance mode	修改文件系统维护模式
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/mount	Mount filesystem	挂载文件系统
+GET	/scalemgmt/v2/filesystems/{filesystemName}/owner/{path}	Get file/directory owner	获取文件/目录所有者
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/owner/{path}	Set file/directory owner	设置文件/目录所有者
+GET	/scalemgmt/v2/filesystems/{filesystemName}/policies	List policies	查看文件系统策略
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/policies	Set policy for filesystem	设置文件系统策略
+GET	/scalemgmt/v2/filesystems/{filesystemName}/pools	List all storage pools	列出所有存储池
+GET	/scalemgmt/v2/filesystems/{filesystemName}/pools/{storagePoolName}	Get storage pool information	获取存储池详情
+GET	/scalemgmt/v2/filesystems/{filesystemName}/quotadefaults	List quota defaults	查看文件系统默认配额
+POST	/scalemgmt/v2/filesystems/{filesystemName}/quotadefaults	Set quota defaults(USR/GRP/FILESET)	设置文件系统默认配额
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/quotadefaults	Enable/Disable quota defaults	启用/禁用文件系统默认配额
+GET	/scalemgmt/v2/filesystems/{filesystemName}/quotagracedefaults	List quota grace defaults	查看配额宽限期默认配置
+POST	/scalemgmt/v2/filesystems/{filesystemName}/quotagracedefaults	Set quota grace defaults	设置配额宽限期默认配置
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/quotamanagement	Enable/Disable quota management	启用/禁用配额管理
+GET	/scalemgmt/v2/filesystems/{filesystemName}/quotas	List quotas	查看文件系统配额
+POST	/scalemgmt/v2/filesystems/{filesystemName}/quotas	Set quota limits/grace	设置配额与宽限期
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/restripefs	Rebalance/replicate filesystem data	重新均衡/复制文件系统数据
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/resume	Resume filesystem	恢复文件系统
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/snapshotCopy/{snapshotName}	Copy snapshot	复制文件系统快照
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/snapshotCopy/{snapshotName}/path/{sourcePath}	Copy directory from snapshot	从快照复制目录
+GET	/scalemgmt/v2/filesystems/{filesystemName}/snapshots	List snapshots	列出文件系统快照
+POST	/scalemgmt/v2/filesystems/{filesystemName}/snapshots	Create snapshot	创建文件系统快照
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/snapshots/{snapshotName}	Delete snapshot	删除文件系统快照
+GET	/scalemgmt/v2/filesystems/{filesystemName}/snapshots/{snapshotName}	Read snapshot	查看快照详情
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/suspend	Suspend filesystem	挂起文件系统
+POST	/scalemgmt/v2/filesystems/{filesystemName}/symlink/{linkPath}	Create symlink	创建文件系统软链接
+DELETE	/scalemgmt/v2/filesystems/{filesystemName}/symlink/{path}	Remove symlink	删除文件系统软链接
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/unmount	Unmount filesystem	卸载文件系统
+PUT	/scalemgmt/v2/filesystems/{filesystemName}/watch	Enable/Disable filesystem watch	启用/禁用文件系统监控
+GET	/scalemgmt/v2/filesystems/{filesystemName}/watches	List clustered watches	列出文件系统监控项
+GET	/scalemgmt/v2/gnr/clustermgmt/nodes/{names}/state	Get cluster current state	获取节点集群状态
+POST	/scalemgmt/v2/gnr/clustermgmt/server/configure	Configure nodes as RAID servers	配置节点为RAID服务器
+POST	/scalemgmt/v2/gnr/clustermgmt/{service}/nodes/{nodes}	Start or stop GPFS service	启动/停止节点GPFS服务
+GET	/scalemgmt/v2/gnr/diskmgmt/vdiskset	Lists vdisk sets	列出虚拟磁盘组
+POST	/scalemgmt/v2/gnr/diskmgmt/vdiskset/create/{vdiskSet}	Creates member vdisk NSDs	创建虚拟磁盘NSD成员
+POST	/scalemgmt/v2/gnr/diskmgmt/vdiskset/define	Define vdisk sets across recovery groups	在恢复组定义虚拟磁盘组
+DELETE	/scalemgmt/v2/gnr/diskmgmt/vdiskset/delete/{vdiskSet}	Deletes member vdisk NSDs	删除虚拟磁盘NSD成员
+GET	/scalemgmt/v2/gnr/diskmgmt/vdiskset/server/list/{nodeClass}	Get RAID servers info	获取RAID服务器信息
+DELETE	/scalemgmt/v2/gnr/diskmgmt/vdiskset/undefine/{vdiskSet}	Remove vdisk set definition	删除虚拟磁盘组定义
+POST	/scalemgmt/v2/gnr/diskmgmt/vdiskset/{vdiskSet}/rename/{newVdiskSet}	Rename vdisk set	重命名虚拟磁盘组
+GET	/scalemgmt/v2/gnr/recoverygroups	Get recovery groups list	获取恢复组列表
+GET	/scalemgmt/v2/gnr/recoverygroups/declusteredArray	Get declustered array list	获取解聚阵列列表
+PUT	/scalemgmt/v2/gnr/recoverygroups/pdisk/change	Change PDisk	更改物理磁盘
+PUT	/scalemgmt/v2/gnr/recoverygroups/pdisk/replace	Replace PDisk	替换物理磁盘
+PUT	/scalemgmt/v2/gnr/recoverygroups/resume/{recoveryGroupName}/{node}	Resume Recovery Group	恢复恢复组
+PUT	/scalemgmt/v2/gnr/recoverygroups/suspend/{recoveryGroupName}/{node}	Suspend Recovery Group	挂起恢复组
+GET	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}	Get recovery group detail	获取恢复组详情
+POST	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}/node/{name}	Add node to recovery group	向恢复组添加节点
+GET	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}/pdisks	List pdisks	列出物理磁盘
+GET	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}/pdisks/{pdiskName}	Get pdisk detail	获取物理磁盘详情
+GET	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}/vdisks	List vdisks	列出虚拟磁盘
+GET	/scalemgmt/v2/gnr/recoverygroups/{recoveryGroupName}/vdisks/{vdiskName}	Get vdisk detail	获取虚拟磁盘详情
+PUT	/scalemgmt/v2/gnr/recoverygroups/{rgName}/{oldNode}/replace/{newNode}	Replace server in recovery group	替换恢复组服务器
+GET	/scalemgmt/v2/gpfs/trace/list	List GPFS Trace files	列出GPFS跟踪文件
+PUT	/scalemgmt/v2/gpfs/trace/set	Stop GPFS tracing	设置GPFS跟踪
+POST	/scalemgmt/v2/gpfs/trace/start	Start GPFS tracing	启动GPFS跟踪
+GET	/scalemgmt/v2/gpfs/trace/status	Get trace status	获取跟踪状态
+PUT	/scalemgmt/v2/gpfs/trace/stop	Stop GPFS tracing	停止GPFS跟踪
+DELETE	/scalemgmt/v2/gpfs/trace/{snapPath}	Delete trace snap	删除跟踪快照
+GET	/scalemgmt/v2/gpfs/trace/{snapPath}	Download trace snap	下载跟踪快照
+PUT	/scalemgmt/v2/health/config/monitor/pause/{node}	Pause mmhealth monitor	暂停节点健康监控
+PUT	/scalemgmt/v2/health/config/monitor/resume/{node}	Resume mmhealth monitor	恢复节点健康监控
+PUT	/scalemgmt/v2/health/config/{interval}	Change health monitor interval	修改健康监控间隔
+GET	/scalemgmt/v2/info	Get REST API info	获取REST API基础信息
+GET	/scalemgmt/v2/install	List available playbooks	列出可用安装剧本
+POST	/scalemgmt/v2/install/run	Run install script	执行安装脚本
+PUT	/scalemgmt/v2/install/upload	Upload installer config	上传安装配置文件
+GET	/scalemgmt/v2/jobs	Get async API jobs list	获取异步API任务列表
+DELETE	/scalemgmt/v2/jobs/{jobId}	Cancel a job	取消任务
+GET	/scalemgmt/v2/jobs/{jobId}	Get job details	获取任务详情
+GET	/scalemgmt/v2/nfs/exports	List NFS exports	列出NFS共享
+POST	/scalemgmt/v2/nfs/exports	Create NFS export	创建NFS共享
+DELETE	/scalemgmt/v2/nfs/exports/{exportPath}	Delete NFS export	删除NFS共享
+GET	/scalemgmt/v2/nfs/exports/{exportPath}	Get NFS export detail	获取NFS共享详情
+PUT	/scalemgmt/v2/nfs/exports/{exportPath}	Change NFS export	修改NFS共享
+GET	/scalemgmt/v2/nodeclasses	Get nodeclasses list	获取节点类列表
+POST	/scalemgmt/v2/nodeclasses	Create user-defined nodeclass	创建自定义节点类
+DELETE	/scalemgmt/v2/nodeclasses/{nodeclassName}	Delete nodeclass	删除节点类
+GET	/scalemgmt/v2/nodeclasses/{nodeclassName}	Get nodeclass detail	获取节点类详情
+PUT	/scalemgmt/v2/nodeclasses/{nodeclassName}	Change nodeclass	修改节点类
+GET	/scalemgmt/v2/nodes	Get nodes list	获取节点列表
+POST	/scalemgmt/v2/nodes	Add nodes to cluster	向集群添加节点
+GET	/scalemgmt/v2/nodes/afm/mapping	List AFM node mapping	列出AFM节点映射
+POST	/scalemgmt/v2/nodes/afm/mapping	Create AFM node mapping	创建AFM节点映射
+DELETE	/scalemgmt/v2/nodes/afm/mapping/{mappingName}	Delete AFM node mapping	删除AFM节点映射
+GET	/scalemgmt/v2/nodes/afm/mapping/{mappingName}	Get AFM mapping detail	获取AFM映射详情
+PUT	/scalemgmt/v2/nodes/afm/mapping/{mappingName}	Change AFM mapping	修改AFM节点映射
+POST	/scalemgmt/v2/nodes/health/config/webhook/addEventWebhook	Register event webhook	注册事件Webhook
+DELETE	/scalemgmt/v2/nodes/health/config/webhook/deleteEventWebhook	Unregister event webhook	注销事件Webhook
+GET	/scalemgmt/v2/nodes/health/config/webhook/listEventWebhook	List event webhooks	列出事件Webhook
+POST	/scalemgmt/v2/nodes/network	Get nodes network config	获取节点网络配置
+DELETE	/scalemgmt/v2/nodes/{name}	Delete nodes from cluster	从集群删除节点
+GET	/scalemgmt/v2/nodes/{name}	Get node detail	获取节点详情
+PUT	/scalemgmt/v2/nodes/{name}	Change node designation	修改节点角色
+GET	/scalemgmt/v2/nodes/{name}/health/events	Get health events	获取节点健康事件
+GET	/scalemgmt/v2/nodes/{name}/health/states	Get health states	获取节点健康状态
+GET	/scalemgmt/v2/nodes/{name}/info/deadlock	Show deadlock waiters	显示死锁等待线程
+GET	/scalemgmt/v2/nodes/{name}/info/iohist	Show recent I/O history	显示近期I/O历史
+GET	/scalemgmt/v2/nodes/{name}/info/memory	Show memory info	显示内存信息
+GET	/scalemgmt/v2/nodes/{name}/info/waiters	Show waiting threads	显示等待线程
+GET	/scalemgmt/v2/nodes/{name}/services	Get all CES services status	获取节点所有CES服务状态
+GET	/scalemgmt/v2/nodes/{name}/services/{serviceName}	Get CES service status	获取指定CES服务状态
+PUT	/scalemgmt/v2/nodes/{name}/services/{serviceName}	Start/Stop service	启动/停止服务
+GET	/scalemgmt/v2/nsds	Get NSDs list	获取NSD（网络共享磁盘）列表
+GET	/scalemgmt/v2/nsds/{nsdName}	Get NSD detail	获取NSD详情
+GET	/scalemgmt/v2/perfmon/data	Get performance data	获取性能监控数据
+GET	/scalemgmt/v2/perfmon/sensors	Get sensor configuration	获取监控传感器配置
+GET	/scalemgmt/v2/perfmon/sensors/{sensorName}	Get sensor config	获取指定传感器配置
+PUT	/scalemgmt/v2/perfmon/sensors/{sensorName}	Update sensor config	修改传感器配置
+GET	/scalemgmt/v2/perfmon/stats	Get performance stats	获取性能统计数据
+POST	/scalemgmt/v2/refreshTask/enqueue	Enqueue background refresh task	加入后台刷新任务队列
+GET	/scalemgmt/v2/remotemount/authenticationkey	Get public RSA key for remote mount	获取远程挂载RSA公钥
+POST	/scalemgmt/v2/remotemount/authenticationkey	Generate new RSA key pair	生成新RSA密钥对
+PUT	/scalemgmt/v2/remotemount/authenticationkey	Commit new RSA key	生效新RSA密钥
+GET	/scalemgmt/v2/remotemount/owningclusters	List owning clusters	列出文件系统所属集群
+POST	/scalemgmt/v2/remotemount/owningclusters	Register owning cluster	注册所属集群
+DELETE	/scalemgmt/v2/remotemount/owningclusters/{owningCluster}	Unregister owning cluster	注销所属集群
+GET	/scalemgmt/v2/remotemount/owningclusters/{owningCluster}	Get owning cluster detail	获取所属集群详情
+PUT	/scalemgmt/v2/remotemount/owningclusters/{owningCluster}	Update owning cluster	更新所属集群
+GET	/scalemgmt/v2/remotemount/remoteclusters	List remote clusters	列出远程挂载集群
+POST	/scalemgmt/v2/remotemount/remoteclusters	Register remote cluster	注册远程集群
+DELETE	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}	Unregister remote cluster	注销远程集群
+GET	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}	Get remote cluster detail	获取远程集群详情
+PUT	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}	Update remote cluster	更新远程集群
+POST	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}/access/{owningClusterFilesystem}	Authorize remote mount	授权远程挂载
+PUT	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}/access/{owningClusterFilesystem}	Change remote mount permission	修改远程挂载权限
+DELETE	/scalemgmt/v2/remotemount/remoteclusters/{remoteCluster}/deny/{owningClusterFilesystem}	Revoke remote mount permission	撤销远程挂载权限
+GET	/scalemgmt/v2/remotemount/remotefilesystems	List remote filesystems	列出远程文件系统
+POST	/scalemgmt/v2/remotemount/remotefilesystems	Create remote filesystem	创建远程文件系统
+DELETE	/scalemgmt/v2/remotemount/remotefilesystems/{remoteFilesystem}	Delete remote filesystem	删除远程文件系统
+GET	/scalemgmt/v2/remotemount/remotefilesystems/{remoteFilesystem}	Get remote filesystem detail	获取远程文件系统详情
+PUT	/scalemgmt/v2/remotemount/remotefilesystems/{remoteFilesystem}	Update remote filesystem	更新远程文件系统
+GET	/scalemgmt/v2/smb/shares	List SMB shares	列出SMB共享
+POST	/scalemgmt/v2/smb/shares	Create SMB share	创建SMB共享
+DELETE	/scalemgmt/v2/smb/shares/{shareName}	Delete SMB share	删除SMB共享
+GET	/scalemgmt/v2/smb/shares/{shareName}	Get SMB share detail	获取SMB共享详情
+PUT	/scalemgmt/v2/smb/shares/{shareName}	Change SMB share	修改SMB共享
+DELETE	/scalemgmt/v2/smb/shares/{shareName}/acl	Delete complete share ACL	删除SMB共享全部ACL
+GET	/scalemgmt/v2/smb/shares/{shareName}/acl	Get share ACL	获取SMB共享ACL
+DELETE	/scalemgmt/v2/smb/shares/{shareName}/acl/{name}	Delete ACL entry	删除SMB共享ACL条目
+GET	/scalemgmt/v2/smb/shares/{shareName}/acl/{name}	Get specific ACL entry	获取指定ACL条目
+PUT	/scalemgmt/v2/smb/shares/{shareName}/acl/{name}	Add ACL entry	添加SMB共享ACL条目
+GET	/scalemgmt/v2/thresholds	Get all threshold rules	获取所有阈值规则
+POST	/scalemgmt/v2/thresholds	Add threshold rule	添加阈值规则
+DELETE	/scalemgmt/v2/thresholds/{name}	Delete threshold rule	删除阈值规则
+GET	/scalemgmt/v2/thresholds/{name}	Get threshold rule detail	获取阈值规则详情
+

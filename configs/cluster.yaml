@@ -7,6 +7,7 @@ metrics:
         cluster:
             - slurm_global
             - slurm_acct
+            - ib_switch_ports
             - gpfs_api
             - gpfs_api_management
             - gpfs_api_recovery_groups
@@ -244,6 +245,7 @@ collectors:
         scontrol: scontrol
         squeue: squeue
         node_name: ""
+        scheduler_enabled: false
         scheduler_refresh_interval: 5m0s
         collect_processes: true
         include_user_label: true
@@ -288,6 +290,7 @@ collectors:
         squeue: squeue
         scontrol: scontrol
         node_name: ""
+        scheduler_enabled: false
         scontrol_fallback: true
         scontrol_cache_ttl: 24h0m0s
         scontrol_retry_ttl: 1m0s
@@ -460,6 +463,17 @@ collectors:
             - OOM
         terminal_cache_ttl: 720h0m0s
         terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
+    ib_switch_ports:
+        enabled: false
+        interval: 1m0s
+        timeout: 2s
+        command: perfquery
+        local_hca: mlx5_0
+        local_port: "1"
+        mapping_file: /usr/local/etc/node-metrics-exporter/ib-switch-mapping.csv
+        max_concurrency: 3
+        valid_headroom_ratio: 1.05
+        switches: []
     gpfs_api:
         enabled: false
         interval: 30s

@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"node-metrics-exporter/internal/collector"
 	"node-metrics-exporter/internal/config"
 )
 
@@ -47,6 +48,72 @@ func TestDiscoverCgroupJobsReadsMemoryFromJobRoot(t *testing.T) {
 	}
 	if !job.pids[42] {
 		t.Fatalf("pid 42 not discovered: %#v", job.pids)
+	}
+	if len(job.pidOrder) != 1 || job.pidOrder[0] != 42 {
+		t.Fatalf("pidOrder=%v, want [42]", job.pidOrder)
+	}
+}
+
+func TestReadPIDsFromPatternsPreservesFileOrder(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "cgroup.procs"), []byte("3819176\n3819186\n3819190\n3819186\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	got := readPIDsFromPatterns(root, []string{"cgroup.procs"})
+	want := []int{3819176, 3819186, 3819190}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}
+
+func TestCollectWithSchedulerDisabledDoesNotRunSlurmCommands(t *testing.T) {
+	c := New(config.SlurmConfig{
+		Scontrol:         "definitely-missing-scontrol",
+		Squeue:           "definitely-missing-squeue",
+		SchedulerEnabled: false,
+		CollectProcesses: false,
+	})
+	tracer := collector.NewCommandTracer()
+	_, err := c.Collect(collector.ContextWithCommandTracer(context.Background(), tracer))
+	if err != nil {
+		t.Fatalf("Collect() error = %v", err)
+	}
+	if entries := tracer.Entries(); len(entries) != 0 {
+		t.Fatalf("commands were run with scheduler disabled: %#v", entries)
+	}
+}
+
+func TestCollectJobProcessesSkipsEmptyCgroupsWhenSchedulerUnknown(t *testing.T) {
+	root := t.TempDir()
+	jobDir := filepath.Join(root, "job_123")
+	if err := os.MkdirAll(jobDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(jobDir, "memory.current"), []byte("1000\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	c := New(config.SlurmConfig{
+		CollectProcesses: true,
+		Cgroup: config.SlurmCgroupConfig{
+			Enabled:            true,
+			Roots:              []string{root},
+			MaxWalkDepth:       10,
+			JobDirPatterns:     []string{`job_([0-9]+)`},
+			ProcFilePatterns:   []string{"cgroup.procs"},
+			MemoryCurrentFiles: []string{"memory.current"},
+		},
+	})
+	out := c.collectJobProcesses(context.Background(), nil, false)
+	for _, m := range out {
+		if m.Name == "slurm_job_processes" {
+			t.Fatalf("empty local cgroup emitted process metric: %#v", m)
+		}
 	}
 }
 

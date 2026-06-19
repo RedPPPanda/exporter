@@ -1,0 +1,1202 @@
+//go:build linux
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/ioutil"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	sd "github.com/coreos/go-systemd/v22/dbus"
+	"gopkg.in/yaml.v3"
+)
+
+//
+// ===========================
+// 配置与命令行参数（中文）
+// ===========================
+//
+
+type BasicAuth struct {
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+}
+
+type LogCfg struct {
+	Level          string `yaml:"level"`
+	File           string `yaml:"file"`
+	ReopenOnSIGHUP bool   `yaml:"reopen_on_sighup"`
+}
+
+type SecurityCfg struct {
+	AllowIPs  []string  `yaml:"allow_ips"`
+	BasicAuth BasicAuth `yaml:"basic_auth"`
+}
+
+type ServerCfg struct {
+	Bind           string        `yaml:"bind"`
+	Port           int           `yaml:"port"`
+	Endpoint       string        `yaml:"endpoint"`
+	MaxConcurrency int           `yaml:"max_concurrency"`
+	ScrapeTimeout  time.Duration `yaml:"scrape_timeout"`
+}
+
+type CollectCfg struct {
+	Mode     string        `yaml:"mode"`     // on-scrape | polling
+	Interval time.Duration `yaml:"interval"` // 仅在 polling 模式下生效
+}
+
+type IBCfg struct {
+	Enabled bool   `yaml:"enabled"`
+	Prefer  string `yaml:"prefer"` // auto|sysfs|tools|net（本实现优先 sysfs，失败回退 tools，再回退 net）
+}
+
+type Config struct {
+	Server   ServerCfg   `yaml:"server"`
+	Collect  CollectCfg  `yaml:"collect"`
+	Log      LogCfg      `yaml:"log"`
+	Security SecurityCfg `yaml:"security"`
+	Mounts   []string    `yaml:"mounts"`
+	Services []string    `yaml:"services"`
+	IB       IBCfg       `yaml:"ib"`
+}
+
+func defaultConfig() Config {
+	return Config{
+		Server:   ServerCfg{Bind: "0.0.0.0", Port: 9199, Endpoint: "/metrics", MaxConcurrency: 1, ScrapeTimeout: 8 * time.Second},
+		Collect:  CollectCfg{Mode: "on-scrape", Interval: 10 * time.Second},
+		Log:      LogCfg{Level: "info", File: "", ReopenOnSIGHUP: true},
+		Security: SecurityCfg{AllowIPs: []string{}, BasicAuth: BasicAuth{}},
+		Mounts:   []string{"/home", "/opt", "/gpfs"},
+		Services: []string{"gpfs.service", "slurmd.service", "munge.service"},
+		IB:       IBCfg{Enabled: true, Prefer: "auto"},
+	}
+}
+
+func loadConfig(path string) (Config, error) {
+	cfg := defaultConfig()
+	if path == "" {
+		return cfg, nil
+	}
+	b, err := ioutil.ReadFile(path)
+	if err != nil {
+		return cfg, err
+	}
+	if err := yaml.Unmarshal(b, &cfg); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func mergeCLI(cfg *Config, cli map[string]string, cliArr map[string][]string) {
+	if v := cli["bind"]; v != "" {
+		cfg.Server.Bind = v
+	}
+	if v := cli["port"]; v != "" {
+		if p, err := strconv.Atoi(v); err == nil {
+			cfg.Server.Port = p
+		}
+	}
+	if v := cli["endpoint"]; v != "" {
+		cfg.Server.Endpoint = v
+	}
+	if v := cli["mode"]; v != "" {
+		cfg.Collect.Mode = v
+	}
+	if v := cli["interval"]; v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.Collect.Interval = d
+		}
+	}
+	if v := cli["log-level"]; v != "" {
+		cfg.Log.Level = v
+	}
+	if v := cli["log-file"]; v != "" {
+		cfg.Log.File = v
+	}
+	if v := cli["max-concurrency"]; v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.Server.MaxConcurrency = n
+		}
+	}
+	if v := cli["scrape-timeout"]; v != "" {
+		if d, err := time.ParseDuration(v); err == nil {
+			cfg.Server.ScrapeTimeout = d
+		}
+	}
+	if v := cli["ib-prefer"]; v != "" {
+		cfg.IB.Prefer = v
+	}
+	if v := cli["ib-enabled"]; v != "" {
+		cfg.IB.Enabled = (v == "true" || v == "1")
+	}
+	if arr := cliArr["mounts"]; len(arr) > 0 {
+		cfg.Mounts = arr
+	}
+	if arr := cliArr["services"]; len(arr) > 0 {
+		cfg.Services = arr
+	}
+	if arr := cliArr["allow-ips"]; len(arr) > 0 {
+		cfg.Security.AllowIPs = arr
+	}
+	if v := cli["basic-auth-user"]; v != "" {
+		cfg.Security.BasicAuth.Username = v
+	}
+	if v := cli["basic-auth-pass"]; v != "" {
+		cfg.Security.BasicAuth.Password = v
+	}
+}
+
+//
+// ===========================
+// 文本日志（中文）
+// ===========================
+//
+
+type Level int
+
+const (
+	Debug Level = iota
+	Info
+	Warn
+	Error
+)
+
+func parseLevel(s string) Level {
+	s = strings.ToLower(strings.TrimSpace(s))
+	switch s {
+	case "debug":
+		return Debug
+	case "info":
+		return Info
+	case "warn":
+		return Warn
+	case "error":
+		return Error
+	default:
+		return Info
+	}
+}
+
+type Logger struct {
+	mu   sync.Mutex
+	lvl  Level
+	out  *log.Logger
+	file *os.File
+}
+
+func NewLogger(level, path string) (*Logger, error) {
+	var f *os.File
+	var err error
+	if path != "" {
+		f, err = os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+		if err != nil {
+			return nil, err
+		}
+	}
+	w := io.Writer(os.Stderr)
+	if f != nil {
+		w = f
+	}
+	lg := log.New(w, "", log.LstdFlags|log.Lmsgprefix)
+	return &Logger{lvl: parseLevel(level), out: lg, file: f}, nil
+}
+
+func (l *Logger) Reopen(path string) error {
+	if path == "" {
+		return nil
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.file != nil {
+		_ = l.file.Close()
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return err
+	}
+	l.out.SetOutput(f)
+	l.file = f
+	return nil
+}
+
+func (l *Logger) logf(level Level, pfx, f string, a ...interface{}) {
+	if level < l.lvl {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.out.SetPrefix(pfx)
+	l.out.Printf(f, a...)
+}
+
+func (l *Logger) Debugf(f string, a ...interface{}) { l.logf(Debug, "调试 ", f, a...) }
+func (l *Logger) Infof(f string, a ...interface{})  { l.logf(Info, "信息 ", f, a...) }
+func (l *Logger) Warnf(f string, a ...interface{})  { l.logf(Warn, "告警 ", f, a...) }
+func (l *Logger) Errorf(f string, a ...interface{}) { l.logf(Error, "错误 ", f, a...) }
+
+//
+// ===========================
+// 安全控制：IP 白名单 / 基本认证 / 并发限制
+// ===========================
+//
+
+type IPFilter struct{ Nets []*net.IPNet }
+
+func NewIPFilter(cidrs []string, lg *Logger) *IPFilter {
+	f := &IPFilter{}
+	for _, c := range cidrs {
+		c = strings.TrimSpace(c)
+		if c == "" {
+			continue
+		}
+		_, n, err := net.ParseCIDR(c)
+		if err != nil {
+			lg.Warnf("allow_ips 中存在非法 CIDR：%s", c)
+			continue
+		}
+		f.Nets = append(f.Nets, n)
+	}
+	return f
+}
+func (f *IPFilter) Allowed(ip net.IP) bool {
+	if len(f.Nets) == 0 {
+		return true
+	}
+	for _, n := range f.Nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+//
+// ===========================
+// 指标数据结构
+// ===========================
+//
+
+type CPUTime struct {
+	User, Nice, System, Idle, IOWait, IRQ, SoftIRQ, Steal, Guest, GuestNice uint64
+}
+
+type MemStat struct {
+	Total, Free, Available, Buffers, Cached, SwapTotal, SwapFree uint64 // bytes
+}
+
+type LoadAvg struct{ L1, L5, L15 float64 }
+
+type FSStat struct {
+	SizeBytes, FreeBytes, InodesTotal, InodesFree uint64
+	FSType                                         string
+}
+
+type ServiceStatus struct{ Up int; Raw string }
+
+type IBPort struct {
+	HCA, Port, Netdev string
+	Up                int
+	PhysState         string
+	Rate              string
+}
+
+type Metrics struct {
+	Mode     string
+	CPU      []CPUTime
+	CPUCores int
+	Mem      MemStat
+	Load     LoadAvg
+	FS       map[string]FSStat // mountpoint -> stat
+	Svc      map[string]ServiceStatus
+	IB       []IBPort
+	IBSource string // sysfs|tools|net|unknown
+	FSMountOK map[string]int
+}
+
+//
+// ===========================
+// 采集器（CPU/内存/负载/文件系统/服务/IB）
+// ===========================
+//
+
+func readFirstLine(path string) (string, error) {
+	b, err := ioutil.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	s := string(b)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		return strings.TrimSpace(s[:i]), nil
+	}
+	return strings.TrimSpace(s), nil
+}
+
+func collectCPU() ([]CPUTime, int, error) {
+	b, err := ioutil.ReadFile("/proc/stat")
+	if err != nil {
+		return nil, 0, err
+	}
+	lines := strings.Split(string(b), "\n")
+	var out []CPUTime
+	coreCount := 0
+	for _, line := range lines {
+		if !strings.HasPrefix(line, "cpu") || strings.HasPrefix(line, "cpu ") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 11 {
+			continue
+		}
+		parse := func(i int) uint64 { v, _ := strconv.ParseUint(fields[i], 10, 64); return v }
+		ct := CPUTime{
+			User:      parse(1),
+			Nice:      parse(2),
+			System:    parse(3),
+			Idle:      parse(4),
+			IOWait:    parse(5),
+			IRQ:       parse(6),
+			SoftIRQ:   parse(7),
+			Steal:     parse(8),
+			Guest:     parse(9),
+			GuestNice: parse(10),
+		}
+		out = append(out, ct)
+		coreCount++
+	}
+	return out, coreCount, nil
+}
+
+func collectMem() (MemStat, error) {
+	b, err := ioutil.ReadFile("/proc/meminfo")
+	if err != nil {
+		return MemStat{}, err
+	}
+	m := map[string]uint64{}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "" {
+			continue
+		}
+		parts := strings.Split(line, ":")
+		if len(parts) < 2 {
+			continue
+		}
+		key := strings.TrimSpace(parts[0])
+		fields := strings.Fields(strings.TrimSpace(parts[1]))
+		if len(fields) == 0 {
+			continue
+		}
+		n, _ := strconv.ParseUint(fields[0], 10, 64)
+		if len(fields) > 1 && strings.ToLower(fields[1]) == "kb" {
+			n *= 1024
+		}
+		m[key] = n
+	}
+	return MemStat{
+		Total:     m["MemTotal"],
+		Free:      m["MemFree"],
+		Available: m["MemAvailable"],
+		Buffers:   m["Buffers"],
+		Cached:    m["Cached"],
+		SwapTotal: m["SwapTotal"],
+		SwapFree:  m["SwapFree"],
+	}, nil
+}
+
+func collectLoad() (LoadAvg, error) {
+	b, err := ioutil.ReadFile("/proc/loadavg")
+	if err != nil {
+		return LoadAvg{}, err
+	}
+	fields := strings.Fields(string(b))
+	if len(fields) < 3 {
+		return LoadAvg{}, errors.New("无法解析 /proc/loadavg")
+	}
+	f1, _ := strconv.ParseFloat(fields[0], 64)
+	f5, _ := strconv.ParseFloat(fields[1], 64)
+	f15, _ := strconv.ParseFloat(fields[2], 64)
+	return LoadAvg{L1: f1, L5: f5, L15: f15}, nil
+}
+
+// 常见 Linux statfs 类型 → 友好名称
+func fsTypeName(t int64) string {
+	switch uint64(t) {
+	case 0xEF53:
+		return "ext"
+	case 0x58465342:
+		return "xfs"
+	case 0x9123683E:
+		return "btrfs"
+	case 0x6969:
+		return "nfs"
+	case 0x01021994:
+		return "tmpfs"
+	case 0x794C7630:
+		return "overlay"
+	case 0x47504653:
+		return "gpfs"
+	default:
+		return fmt.Sprintf("0x%x", t)
+	}
+}
+
+func collectFS(mountpoint string) (FSStat, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(mountpoint, &st); err != nil {
+		return FSStat{}, err
+	}
+	bs := uint64(st.Bsize)
+	fsType := fsTypeName(int64(st.Type))
+	return FSStat{
+		SizeBytes:   bs * uint64(st.Blocks),
+		FreeBytes:   bs * uint64(st.Bavail),
+		InodesTotal: uint64(st.Files),
+		InodesFree:  uint64(st.Ffree),
+		FSType:      fsType,
+	}, nil
+}
+
+func collectServices(ctx context.Context, names []string) (map[string]ServiceStatus, error) {
+	out := map[string]ServiceStatus{}
+	// 优先 systemd D-Bus
+	bus, err := sd.New()
+	if err == nil {
+		defer bus.Close()
+		for _, name := range names {
+			prop, e := bus.GetUnitProperty(name, "ActiveState")
+			st := "unknown"
+			if e == nil {
+				if s, ok := prop.Value.Value().(string); ok && s != "" {
+					st = strings.ToLower(s)
+				}
+			}
+			up := 0
+			if st == "active" {
+				up = 1
+			}
+			out = nameTrim(out, name, ServiceStatus{Up: up, Raw: st})
+		}
+		return out, nil
+	}
+
+	// 回退 systemctl
+	for _, name := range names {
+		cmd := exec.CommandContext(ctx, "systemctl", "is-active", name)
+		b, e := cmd.Output()
+		st := strings.ToLower(strings.TrimSpace(string(b)))
+		if e != nil && st == "" {
+			st = "unknown"
+		}
+		up := 0
+		if st == "active" {
+			up = 1
+		}
+		out = nameTrim(out, name, ServiceStatus{Up: up, Raw: st})
+	}
+	return out, nil
+}
+
+func nameTrim(m map[string]ServiceStatus, s string, v ServiceStatus) map[string]ServiceStatus {
+	if strings.HasSuffix(s, ".service") {
+		s = strings.TrimSuffix(s, ".service")
+	}
+	m[s] = v
+	return m
+}
+
+func ibFromSysfs() ([]IBPort, error) {
+	base := "/sys/class/infiniband"
+	ents, err := ioutil.ReadDir(base)
+	if err != nil {
+		return nil, err
+	}
+	var out []IBPort
+	for _, e := range ents {
+		if !e.IsDir() {
+			continue
+		}
+		hca := e.Name()
+		portsDir := filepath.Join(base, hca, "ports")
+		ports, err := ioutil.ReadDir(portsDir)
+		if err != nil {
+			continue
+		}
+		for _, pe := range ports {
+			if !pe.IsDir() {
+				continue
+			}
+			port := pe.Name()
+			state, _ := readFirstLine(filepath.Join(portsDir, port, "state"))
+			phys, _ := readFirstLine(filepath.Join(portsDir, port, "phys_state"))
+			rate, _ := readFirstLine(filepath.Join(portsDir, port, "rate"))
+			up := 0
+			if strings.HasPrefix(strings.ToUpper(state), "ACTIVE") {
+				up = 1
+			}
+			netdev := ""
+			nets, _ := ioutil.ReadDir(filepath.Join(base, hca, "device", "net"))
+			if len(nets) > 0 {
+				netdev = nets[0].Name()
+			}
+			out = append(out, IBPort{HCA: hca, Port: port, Netdev: netdev, Up: up, PhysState: phys, Rate: rate})
+		}
+	}
+	if len(out) == 0 {
+		return nil, errors.New("未发现 IB 端口")
+	}
+	return out, nil
+}
+
+func ibFromTools(ctx context.Context) ([]IBPort, error) {
+	// 先列出所有 HCA
+	listOut, err := exec.CommandContext(ctx, "ibstat", "-l").Output()
+	if err != nil {
+		return nil, err
+	}
+	var out []IBPort
+	for _, dev := range strings.Fields(string(listOut)) {
+		// 取 port=1 的基本状态（满足是否可用）
+		o, e := exec.CommandContext(ctx, "ibstat", dev).Output()
+		if e != nil {
+			continue
+		}
+		txt := strings.ToLower(string(o))
+		up := 0
+		if strings.Contains(txt, "state: active") {
+			up = 1
+		}
+		// 通过 sysfs 关联 netdev（若有多个取第一个）
+		netdev := ""
+		netDir := filepath.Join("/sys/class/infiniband", dev, "device", "net")
+		if nds, _ := ioutil.ReadDir(netDir); len(nds) > 0 {
+			netdev = nds[0].Name()
+		}
+		out = append(out, IBPort{HCA: dev, Port: "1", Netdev: netdev, Up: up, PhysState: "", Rate: ""})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("ibstat 未返回设备")
+	}
+	return out, nil
+}
+
+func ibFromNet() ([]IBPort, error) {
+	base := "/sys/class/net"
+	ents, err := ioutil.ReadDir(base)
+	if err != nil {
+		return nil, err
+	}
+	var out []IBPort
+	for _, e := range ents {
+		iface := e.Name()
+		tp, err := readFirstLine(filepath.Join(base, iface, "type"))
+		if err != nil {
+			continue
+		}
+		if tp != "32" { // 32 = ARPHRD_INFINIBAND
+			continue
+		}
+		st, _ := readFirstLine(filepath.Join(base, iface, "operstate"))
+		up := 0
+		if strings.ToLower(st) == "up" {
+			up = 1
+		}
+		out = append(out, IBPort{HCA: iface, Port: "1", Netdev: iface, Up: up, PhysState: st, Rate: ""})
+	}
+	if len(out) == 0 {
+		return nil, errors.New("未发现 IB net 设备")
+	}
+	return out, nil
+}
+
+func collectIB(ctx context.Context) ([]IBPort, string) {
+	// 优先 sysfs
+	if ports, err := ibFromSysfs(); err == nil {
+		return ports, "sysfs"
+	}
+	// 回退 ibstat/ibstatus
+	if _, err := exec.LookPath("ibstat"); err == nil {
+		if ports, err := ibFromTools(ctx); err == nil {
+			return ports, "tools"
+		}
+	}
+	// 最后用 /sys/class/net type=32
+	if ports, err := ibFromNet(); err == nil {
+		return ports, "net"
+	}
+	return nil, "unknown"
+}
+
+//
+// ===========================
+// 轮询缓存（仅 polling 模式使用）
+// ===========================
+//
+
+type pollStore struct {
+	mu sync.RWMutex
+	m  Metrics
+}
+
+func (ps *pollStore) set(m Metrics) { ps.mu.Lock(); ps.m = m; ps.mu.Unlock() }
+func (ps *pollStore) get() Metrics  { ps.mu.RLock(); defer ps.mu.RUnlock(); return ps.m }
+
+//
+// ===========================
+// Prometheus 文本渲染（中文 HELP）
+// ===========================
+//
+
+func writeMetricHeader(w io.Writer, name, help, typ string) {
+	fmt.Fprintf(w, "# HELP %s %s\n", name, help)
+	fmt.Fprintf(w, "# TYPE %s %s\n", name, typ)
+}
+
+func esc(s string) string {
+	s = strings.ReplaceAll(s, "\\", "\\\\")
+	s = strings.ReplaceAll(s, "\n", "\\n")
+	s = strings.ReplaceAll(s, "\"", "\\\"")
+	return s
+}
+
+func aggCPU(cts []CPUTime) CPUTime {
+	var a CPUTime
+	for _, ct := range cts {
+		a.User += ct.User
+		a.Nice += ct.Nice
+		a.System += ct.System
+		a.Idle += ct.Idle
+		a.IOWait += ct.IOWait
+		a.IRQ += ct.IRQ
+		a.SoftIRQ += ct.SoftIRQ
+		a.Steal += ct.Steal
+		a.Guest += ct.Guest
+		a.GuestNice += ct.GuestNice
+	}
+	return a
+}
+
+func renderMetrics(w io.Writer, m Metrics, scrapeSec float64) {
+	// 运行模式
+	writeMetricHeader(w, "ce_node_exporter_mode", "当前采集模式（on-scrape 或 polling）", "gauge")
+	writeMetricHeader(w, "ce_node_fs_mount_ok", "挂载点是否可用（1=可用，0=不可用或不可达）", "gauge")
+	{
+		var mps2 []string
+		for mp := range m.FSMountOK {
+			mps2 = append(mps2, mp)
+		}
+		sort.Strings(mps2)
+		for _, mp := range mps2 {
+			fmt.Fprintf(w, "ce_node_fs_mount_ok{mountpoint=\"%s\"} %d\n", esc(mp), m.FSMountOK[mp])
+		}
+	}
+	fmt.Fprintf(w, "ce_node_exporter_mode{mode=\"%s\"} 1\n", esc(m.Mode))
+
+	// CPU（聚合）
+	writeMetricHeader(w, "ce_node_cpu_seconds_total", "CPU 不同模式累计耗时（单位：秒，聚合）", "counter")
+	agg := aggCPU(m.CPU)
+	emit := func(mode string, v uint64) {
+		fmt.Fprintf(w, "ce_node_cpu_seconds_total{mode=\"%s\"} %.2f\n", esc(mode), float64(v)/100.0)
+	}
+	emit("user", agg.User)
+	emit("nice", agg.Nice)
+	emit("system", agg.System)
+	emit("idle", agg.Idle)
+	emit("iowait", agg.IOWait)
+	emit("irq", agg.IRQ)
+	emit("softirq", agg.SoftIRQ)
+	emit("steal", agg.Steal)
+	emit("guest", agg.Guest)
+	emit("guest_nice", agg.GuestNice)
+
+	writeMetricHeader(w, "ce_node_cpu_online_cores", "在线 CPU 核心数", "gauge")
+	fmt.Fprintf(w, "ce_node_cpu_online_cores %d\n", m.CPUCores)
+
+	// 内存
+	writeMetricHeader(w, "ce_node_memory_bytes", "内存统计（字节）", "gauge")
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"total\"} %d\n", m.Mem.Total)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"free\"} %d\n", m.Mem.Free)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"available\"} %d\n", m.Mem.Available)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"buffers\"} %d\n", m.Mem.Buffers)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"cached\"} %d\n", m.Mem.Cached)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"swap_total\"} %d\n", m.Mem.SwapTotal)
+	fmt.Fprintf(w, "ce_node_memory_bytes{type=\"swap_free\"} %d\n", m.Mem.SwapFree)
+
+	// 系统负载
+	writeMetricHeader(w, "ce_node_load1", "1 分钟平均负载", "gauge")
+	fmt.Fprintf(w, "ce_node_load1 %f\n", m.Load.L1)
+	writeMetricHeader(w, "ce_node_load5", "5 分钟平均负载", "gauge")
+	fmt.Fprintf(w, "ce_node_load5 %f\n", m.Load.L5)
+	writeMetricHeader(w, "ce_node_load15", "15 分钟平均负载", "gauge")
+	fmt.Fprintf(w, "ce_node_load15 %f\n", m.Load.L15)
+
+	// 文件系统
+	writeMetricHeader(w, "ce_node_fs_size_bytes", "文件系统总容量（字节）", "gauge")
+	writeMetricHeader(w, "ce_node_fs_free_bytes", "文件系统可用空间（字节）", "gauge")
+	writeMetricHeader(w, "ce_node_fs_inodes_total", "文件系统 inode 总数", "gauge")
+	writeMetricHeader(w, "ce_node_fs_inodes_free", "文件系统可用 inode 数", "gauge")
+	var mps []string
+	for mp := range m.FS {
+		mps = append(mps, mp)
+	}
+	sort.Strings(mps)
+	for _, mp := range mps {
+		st := m.FS[mp]
+		fmt.Fprintf(w, "ce_node_fs_size_bytes{mountpoint=\"%s\",fs=\"%s\"} %d\n", esc(mp), esc(st.FSType), st.SizeBytes)
+		fmt.Fprintf(w, "ce_node_fs_free_bytes{mountpoint=\"%s\",fs=\"%s\"} %d\n", esc(mp), esc(st.FSType), st.FreeBytes)
+		fmt.Fprintf(w, "ce_node_fs_inodes_total{mountpoint=\"%s\",fs=\"%s\"} %d\n", esc(mp), esc(st.FSType), st.InodesTotal)
+		fmt.Fprintf(w, "ce_node_fs_inodes_free{mountpoint=\"%s\",fs=\"%s\"} %d\n", esc(mp), esc(st.FSType), st.InodesFree)
+	}
+
+	// systemd 服务
+	writeMetricHeader(w, "ce_node_service_up", "systemd 服务是否存活（1=active，否则为 0）", "gauge")
+	for name, st := range m.Svc {
+		fmt.Fprintf(w, "ce_node_service_up{service=\"%s\"} %d\n", esc(name), st.Up)
+	}
+
+	// InfiniBand
+	if m.IB != nil {
+		writeMetricHeader(w, "ce_node_ib_port_up", "InfiniBand 端口是否可用（1=ACTIVE/UP）", "gauge")
+		for _, p := range m.IB {
+			fmt.Fprintf(w, "ce_node_ib_port_up{netdev=\"%s\",hca=\"%s\",port=\"%s\"} %d\n", esc(p.Netdev), esc(p.HCA), esc(p.Port), p.Up)
+		}
+		writeMetricHeader(w, "ce_node_ib_source", "本次 IB 状态来源（sysfs/tools/net）", "gauge")
+		fmt.Fprintf(w, "ce_node_ib_source{source=\"%s\"} 1\n", esc(m.IBSource))
+	}
+
+	// 采集耗时（辅助）
+	writeMetricHeader(w, "ce_node_scrape_duration_seconds", "本次采集耗时（秒）", "gauge")
+	fmt.Fprintf(w, "ce_node_scrape_duration_seconds %f\n", scrapeSec)
+}
+
+//
+// ===========================
+// 统一采集入口
+// ===========================
+//
+
+func uniqueMounts(extra []string) []string {
+	seen := map[string]bool{"/": true, "/tmp": true}
+	out := []string{"/", "/tmp"}
+	for _, m := range extra {
+		m = strings.TrimSpace(m)
+		if m == "" {
+			continue
+		}
+		if !seen[m] {
+			seen[m] = true
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+
+// isMountedOrSymlink checks whether path is (a) a symlink, or (b) an actual mount point
+func isMountedOrSymlink(path string) bool {
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return false
+	}
+	// symlink counts as OK (e.g., /home -> /gpfs/home)
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return true
+	}
+	return isMountpoint(path)
+}
+
+// isMountpoint checks /proc/self/mountinfo to see if the given path is a mount point (works for bind mounts too)
+func isMountpoint(p string) bool {
+	p = filepath.Clean(p)
+	f, err := os.Open("/proc/self/mountinfo")
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line := sc.Text()
+		fields := strings.Fields(line)
+		if len(fields) < 5 {
+			continue
+		}
+		mnt := unescapeMount(fields[4]) // 5th field is mount point
+		if mnt == p {
+			return true
+		}
+	}
+	return false
+}
+
+// unescapeMount decodes octal escapes found in /proc/*/mountinfo (e.g. \040 for space)
+func unescapeMount(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+3 < len(s) {
+			a := s[i+1]; b1 := s[i+2]; c := s[i+3]
+			if a >= '0' && a <= '7' && b1 >= '0' && b1 <= '7' && c >= '0' && c <= '7' {
+				o := (int(a-'0')<<6) | (int(b1-'0')<<3) | int(c-'0')
+				b.WriteByte(byte(o))
+				i += 3
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func collectAll(ctx context.Context, cfg Config) (Metrics, error) {
+	var m Metrics
+	m.Mode = cfg.Collect.Mode
+
+	// CPU
+	cpu, cores, err := collectCPU()
+	if err == nil {
+		m.CPU = cpu
+		m.CPUCores = cores
+	}
+
+	// 内存
+	if mem, err := collectMem(); err == nil {
+		m.Mem = mem
+	}
+
+	// 系统负载
+	if ld, err := collectLoad(); err == nil {
+		m.Load = ld
+	}
+
+	// 文件系统（固定采集 / 与 /tmp + 额外挂载；不做读写探测）
+	m.FS = map[string]FSStat{}
+	m.FSMountOK = map[string]int{}
+	for _, mp := range uniqueMounts(cfg.Mounts) {
+		if isMountedOrSymlink(mp) {
+			if st, err := collectFS(mp); err == nil {
+				m.FS[mp] = st
+				m.FSMountOK[mp] = 1
+			} else {
+				m.FSMountOK[mp] = 0
+			}
+		} else {
+			m.FSMountOK[mp] = 0
+		}
+	}
+
+	// systemd 服务
+	if len(cfg.Services) > 0 {
+		if sv, err := collectServices(ctx, cfg.Services); err == nil {
+			m.Svc = sv
+		} else {
+			m.Svc = map[string]ServiceStatus{}
+			for _, n := range cfg.Services {
+				m.Svc[n] = ServiceStatus{Up: 0, Raw: "unknown"}
+			}
+		}
+	}
+
+	// InfiniBand
+	if cfg.IB.Enabled {
+		if ports, src := collectIB(ctx); ports != nil || src != "" {
+			m.IB = ports
+			m.IBSource = src
+		}
+	}
+
+	return m, nil
+}
+
+//
+// ===========================
+// HTTP 服务与处理（中文）
+// ===========================
+//
+
+type handlerDeps struct {
+	cfg       Config
+	log       *Logger
+	ipf       *IPFilter
+	sem       chan struct{} // 并发限制
+	poller    *pollStore
+	authUser  string
+	authPass  string
+	scrapeTO  time.Duration
+	collectFn func(ctx context.Context, cfg Config) (Metrics, error)
+}
+
+func (h *handlerDeps) withSecurity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// 提取客户端 IP
+		host := r.RemoteAddr
+		if hp, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+			host = hp
+		}
+		ip := net.ParseIP(strings.TrimSpace(host))
+		if ip == nil {
+			// 尝试 X-Forwarded-For
+			fwd := r.Header.Get("X-Forwarded-For")
+			if fwd != "" {
+				parts := strings.Split(fwd, ",")
+				ip = net.ParseIP(strings.TrimSpace(parts[0]))
+			}
+		}
+		if ip != nil && !h.ipf.Allowed(ip) {
+			http.Error(w, "禁止访问（IP 不在允许列表）", http.StatusForbidden)
+			return
+		}
+
+		// 基本认证
+		if h.authUser != "" || h.authPass != "" {
+			u, p, ok := r.BasicAuth()
+			if !ok || subtle.ConstantTimeCompare([]byte(u), []byte(h.authUser)) != 1 ||
+				subtle.ConstantTimeCompare([]byte(p), []byte(h.authPass)) != 1 {
+				w.Header().Set("WWW-Authenticate", `Basic realm="metrics"`)
+				http.Error(w, "未授权（需要基本认证）", http.StatusUnauthorized)
+				return
+			}
+		}
+
+		// 并发限制
+		select {
+		case h.sem <- struct{}{}:
+			defer func() { <-h.sem }()
+			next.ServeHTTP(w, r)
+		default:
+			http.Error(w, "并发抓取过多，请稍后重试", http.StatusTooManyRequests)
+			return
+		}
+	})
+}
+
+func (h *handlerDeps) metricsHandler(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), h.scrapeTO)
+	defer cancel()
+
+	var m Metrics
+	var err error
+	var scrapeSec float64
+
+	switch strings.ToLower(h.cfg.Collect.Mode) {
+	case "on-scrape":
+		start := time.Now()
+		m, err = h.collectFn(ctx, h.cfg)
+		scrapeSec = time.Since(start).Seconds()
+	case "polling":
+		m = h.poller.get()
+		scrapeSec = 0 // 读缓存不计采集时间
+	default:
+		err = errors.New("采集模式无效：应为 on-scrape 或 polling")
+	}
+
+	if err != nil {
+		h.log.Warnf("采集发生错误：%v", err)
+	}
+
+	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+	var buf bytes.Buffer
+	renderMetrics(&buf, m, scrapeSec)
+	_, _ = io.Copy(w, &buf)
+}
+
+//
+// ===========================
+// 程序入口（中文帮助）
+// ===========================
+//
+
+func main() {
+	// 命令行参数（中文帮助）
+	var (
+		flagConfig        = flag.String("config", "", "YAML 配置文件路径")
+		flagBind          = flag.String("bind", "", "监听地址（覆盖配置）")
+		flagPort          = flag.Int("port", 0, "监听端口（覆盖配置）")
+		flagEndpoint      = flag.String("endpoint", "", "指标端点路径（覆盖配置），默认 /metrics")
+		flagMode          = flag.String("mode", "", "采集模式：on-scrape（默认）或 polling（定时采集）")
+		flagInterval      = flag.String("interval", "", "polling 模式的采集间隔，例如 10s")
+		flagLogLevel      = flag.String("log", "", "日志级别：debug|info|warn|error")
+		flagLogFile       = flag.String("log-file", "", "日志文件路径（为空输出到 STDERR）")
+		flagAllowIPs      = flag.String("allow-ips", "", "允许访问的 CIDR 列表，逗号分隔；为空表示不限制")
+		flagAuthUser      = flag.String("basic-auth-user", "", "BasicAuth 用户名")
+		flagAuthPass      = flag.String("basic-auth-pass", "", "BasicAuth 密码")
+		flagMaxConc       = flag.Int("max-concurrency", 0, "最大并发抓取数，默认 1")
+		flagScrapeTimeout = flag.String("scrape-timeout", "", "服务端采集超时（如 8s）")
+		flagMounts        = flag.String("mounts", "", "额外挂载点，逗号分隔；为空不额外监控")
+		flagServices      = flag.String("service", "", "监控的 systemd 服务，逗号分隔（默认：gpfs.service,slurmd.service,munge.service）")
+		flagIBPrefer      = flag.String("ib-prefer", "", "IB 状态优先来源：auto|sysfs|tools|net")
+		flagIBEnabled     = flag.Bool("ib-enabled", true, "是否启用 IB 网卡状态监控")
+	)
+	flag.Parse()
+
+	// 读取配置并覆盖
+	cfg, err := loadConfig(*flagConfig)
+	if err != nil {
+		log.Fatalf("读取配置失败：%v", err)
+	}
+	cli := map[string]string{
+		"bind":            *flagBind,
+		"endpoint":        *flagEndpoint,
+		"mode":            *flagMode,
+		"interval":        *flagInterval,
+		"log-level":       *flagLogLevel,
+		"log-file":        *flagLogFile,
+		"basic-auth-user": *flagAuthUser,
+		"basic-auth-pass": *flagAuthPass,
+		"ib-prefer":       *flagIBPrefer,
+		"ib-enabled":      strconv.FormatBool(*flagIBEnabled),
+	}
+	if *flagPort > 0 {
+		cli["port"] = strconv.Itoa(*flagPort)
+	}
+	if *flagMaxConc > 0 {
+		cli["max-concurrency"] = strconv.Itoa(*flagMaxConc)
+	}
+	if *flagScrapeTimeout != "" {
+		cli["scrape-timeout"] = *flagScrapeTimeout
+	}
+	cliArr := map[string][]string{}
+	if *flagAllowIPs != "" {
+		cliArr["allow-ips"] = splitComma(*flagAllowIPs)
+	}
+	if *flagMounts != "" {
+		cliArr["mounts"] = splitComma(*flagMounts)
+	}
+	if *flagServices != "" {
+		cliArr["services"] = splitComma(*flagServices)
+	}
+	mergeCLI(&cfg, cli, cliArr)
+
+	// 日志
+	lg, err := NewLogger(cfg.Log.Level, cfg.Log.File)
+	if err != nil {
+		log.Fatalf("初始化日志失败：%v", err)
+	}
+	lg.Infof("ce-node-exporter 启动，模式=%s，监听 %s:%d%s",
+		cfg.Collect.Mode, cfg.Server.Bind, cfg.Server.Port, cfg.Server.Endpoint)
+
+	// SIGHUP 重新打开日志文件（配合 logrotate）
+	if cfg.Log.ReopenOnSIGHUP && cfg.Log.File != "" {
+		go func() {
+			ch := make(chan os.Signal, 1)
+			signal.Notify(ch, syscall.SIGHUP)
+			for range ch {
+				_ = lg.Reopen(cfg.Log.File)
+				lg.Infof("收到 SIGHUP，已重新打开日志文件")
+			}
+		}()
+	}
+
+	// IP 白名单
+	ipf := NewIPFilter(cfg.Security.AllowIPs, lg)
+
+	// 并发限制
+	sem := make(chan struct{}, max(1, cfg.Server.MaxConcurrency))
+
+	// 轮询缓存
+	ps := &pollStore{}
+	if strings.ToLower(cfg.Collect.Mode) == "polling" {
+		ps.set(Metrics{Mode: cfg.Collect.Mode})
+		go func() {
+			interval := cfg.Collect.Interval
+			if interval <= 0 {
+				interval = 10 * time.Second
+			}
+			t := time.NewTicker(interval)
+			defer t.Stop()
+			for {
+				ctx, cancel := context.WithTimeout(context.Background(), cfg.Server.ScrapeTimeout)
+				m, err := collectAll(ctx, cfg)
+				cancel()
+				if err != nil {
+					lg.Warnf("轮询采集出错：%v", err)
+				}
+				if m.Mode == "" {
+					m.Mode = cfg.Collect.Mode
+				}
+				ps.set(m)
+				<-t.C
+			}
+		}()
+	}
+
+	// HTTP 路由
+	deps := &handlerDeps{
+		cfg:       cfg,
+		log:       lg,
+		ipf:       ipf,
+		sem:       sem,
+		poller:    ps,
+		authUser:  cfg.Security.BasicAuth.Username,
+		authPass:  cfg.Security.BasicAuth.Password,
+		scrapeTO:  cfg.Server.ScrapeTimeout,
+		collectFn: collectAll,
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/-/ready", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200); _, _ = io.WriteString(w, "ok\n") })
+	mux.HandleFunc("/-/healthy", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(200); _, _ = io.WriteString(w, "ok\n") })
+	mux.Handle(cfg.Server.Endpoint, deps.withSecurity(http.HandlerFunc(deps.metricsHandler)))
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	// 优雅退出
+	go func() {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM)
+		<-ch
+		lg.Infof("正在停止服务……")
+		_ = srv.Shutdown(context.Background())
+	}()
+
+	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		lg.Errorf("HTTP 服务异常：%v", err)
+		os.Exit(1)
+	}
+	lg.Infof("服务已停止")
+}
+
+//
+// ===========================
+// 工具函数
+// ===========================
+//
+
+func splitComma(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func max(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+

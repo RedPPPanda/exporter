@@ -1,0 +1,712 @@
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/gpfs/quotadefaults" | jq .
+{
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  },
+  "quotaDefaults": [
+    {
+      "deviceName": "gpfs",
+      "quotaType": "FILESET",
+      "blockSoftLimit": 0,
+      "blockHardLimit": 0,
+      "filesSoftLimit": 0,
+      "filesHardLimit": 0,
+      "entryType": "INITIAL"
+    },
+    {
+      "deviceName": "gpfs",
+      "filesetId": 0,
+      "quotaType": "GRP",
+      "blockSoftLimit": 0,
+      "blockHardLimit": 0,
+      "filesSoftLimit": 0,
+      "filesHardLimit": 0,
+      "entryType": "INITIAL"
+    },
+    {
+      "deviceName": "gpfs",
+      "filesetId": 0,
+      "quotaType": "USR",
+      "blockSoftLimit": 0,
+      "blockHardLimit": 0,
+      "filesSoftLimit": 0,
+      "filesHardLimit": 0,
+      "entryType": "INITIAL"
+    }
+  ]
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/filesystems/gpfs/filesets/home/quotadefaults" | jq .
+{
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  },
+  "quotaDefaults": [
+    {
+      "deviceName": "gpfs",
+      "filesetId": 2,
+      "filesetName": "home",
+      "quotaType": "GRP",
+      "blockSoftLimit": 0,
+      "blockHardLimit": 0,
+      "filesSoftLimit": 0,
+      "filesHardLimit": 0,
+      "entryType": "INITIAL"
+    },
+    {
+      "deviceName": "gpfs",
+      "filesetId": 2,
+      "filesetName": "home",
+      "quotaType": "USR",
+      "blockSoftLimit": 1073741824,
+      "blockHardLimit": 1073741824,
+      "filesSoftLimit": 0,
+      "filesHardLimit": 0,
+      "entryType": "DEFAULT_ON"
+    }
+  ]
+}
+
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/gnr/recoverygroups" | jq .
+{
+  "recoveryGroups": [
+    {
+      "name": "rg_1"
+    },
+    {
+      "name": "rg_3"
+    },
+    {
+      "name": "rg_4"
+    },
+    {
+      "name": "rg_5"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json'     "$GPFS_BASE/gnr/recoverygroups/rg_1" | jq .
+{
+  "recoveryGroups": [
+    {
+      "name": "rg_1",
+      "declusteredArrayCount": 1,
+      "vDiskCount": 61,
+      "pDiskCount": 80,
+      "capacity": 235675592949760,
+      "freeSpace": 354334801920,
+      "usedSpace": 235321258147840,
+      "nodes": [
+        "io03",
+        "io01",
+        "io02",
+        "io04",
+        "io05",
+        "io06",
+        "io07",
+        "io08",
+        "io09",
+        "io10"
+      ],
+      "type": "scale-out",
+      "isMmvdiskControlled": true,
+      "className": "nc_1"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/gnr/recoverygroups/rg_1/pdisks" | jq .
+{
+  "pdisks": [
+    {
+      "name": "n001p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n001p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n002p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n003p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n004p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n005p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n006p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n007p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n008p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n009p008",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p002",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p003",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p004",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p005",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p007",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "n010p008",
+      "recoveryGroup": "rg_1"
+    }
+  ],
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  }
+}
+io02: ~# curl -sk -u "$GPFS_AUTH" -H 'Accept: application/json' \
+>     "$GPFS_BASE/gnr/recoverygroups/rg_1/vdisks" | jq .
+{
+  "status": {
+    "code": 200,
+    "message": "The request finished successfully."
+  },
+  "vdisks": [
+    {
+      "name": "RG001ROOTLOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG001LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG002LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG003LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG004LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG005LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG006LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG007LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG008LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG009LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG010LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG011LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG012LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG013LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG014LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG015LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG016LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG017LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG018LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG019LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG020LOGHOME",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG001VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG002VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG003VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG004VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG005VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG006VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG007VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG008VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG009VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG010VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG011VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG012VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG013VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG014VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG015VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG016VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG017VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG018VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG019VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG020VS001",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG001VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG002VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG003VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG004VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG005VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG006VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG007VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG008VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG009VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG010VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG011VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG012VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG013VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG014VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG015VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG016VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG017VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG018VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG019VS006",
+      "recoveryGroup": "rg_1"
+    },
+    {
+      "name": "RG001LG020VS006",
+      "recoveryGroup": "rg_1"
+    }
+  ]
+}
+
