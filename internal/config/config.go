@@ -95,7 +95,7 @@ type CollectorsConfig struct {
 	GPFSAPI      GPFSAPIConfig       `yaml:"gpfs_api"`
 	IBSwitch     IBSwitchConfig      `yaml:"ib_switch_ports"`
 	Users        UsersConfig         `yaml:"users"`
-	GPFS         CollectorConfig     `yaml:"gpfs"`
+	GPFS         GPFSConfig          `yaml:"gpfs"`
 }
 
 type SystemConfig struct {
@@ -412,6 +412,12 @@ type GPFSAPIIdentityCacheConfig struct {
 	MaxLookupsPerCollect int      `yaml:"max_lookups_per_collect"`
 }
 
+type GPFSConfig struct {
+	CollectorConfig `yaml:",inline"`
+	Command         string   `yaml:"command"`
+	Filesystems     []string `yaml:"filesystems"`
+}
+
 type UsersConfig struct {
 	CollectorConfig        `yaml:",inline"`
 	CollectLoginSessions   bool `yaml:"collect_login_sessions"`
@@ -610,7 +616,7 @@ func Default() Config {
 				},
 			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: false, CollectLoginHistory: false, LoginHistoryLimit: 100, CollectZombieProcesses: false},
-			GPFS:  CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
+			GPFS:  GPFSConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}}, Command: "/usr/lpp/mmfs/bin/mmpmon", Filesystems: []string{}},
 		},
 	}
 }
@@ -644,7 +650,7 @@ func ClusterDefault() Config {
 	cfg.Collectors.Slurm.CollectorConfig.Enabled = false
 	cfg.Collectors.SlurmProgram.CollectorConfig.Enabled = false
 	cfg.Collectors.Users.CollectorConfig.Enabled = false
-	cfg.Collectors.GPFS.Enabled = false
+	cfg.Collectors.GPFS.CollectorConfig.Enabled = false
 	cfg.Collectors.SlurmGlobal.CollectorConfig.Enabled = true
 	cfg.Collectors.SlurmAcct.CollectorConfig.Enabled = true
 	cfg.Collectors.IBSwitch.CollectorConfig.Enabled = false
@@ -670,7 +676,7 @@ func defaultClusterEndpoints() []MetricsEndpointConfig {
 func defaultNodeMetricGroups() map[string][]string {
 	return map[string][]string{
 		"fast": {"system", "network", "diskstats", "pressure", "vmstat", "sockstat", "ethtool", "netstat", "filesystem", "ib", "nvidia"},
-		"slow": {"textfile", "checks", "services", "edac", "pcie_aer", "netdev_stats", "oom", "ipmi", "users"},
+		"slow": {"textfile", "checks", "services", "edac", "pcie_aer", "netdev_stats", "oom", "ipmi", "users", "gpfs"},
 		"jobs": {"slurm", "slurm_program"},
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"node-metrics-exporter/internal/collector/edac"
 	"node-metrics-exporter/internal/collector/ethtool"
 	"node-metrics-exporter/internal/collector/filesystem"
+	"node-metrics-exporter/internal/collector/gpfs"
 	"node-metrics-exporter/internal/collector/gpfsapi"
 	"node-metrics-exporter/internal/collector/gpu"
 	"node-metrics-exporter/internal/collector/ib"
@@ -59,6 +60,7 @@ func Node(r *collector.Runner, cfg config.Config) {
 	add(slurm.New(cfg.Collectors.Slurm), cfg.Collectors.Slurm.CollectorConfig, "jobs")
 	add(slurmprogram.New(cfg.Collectors.SlurmProgram), cfg.Collectors.SlurmProgram.CollectorConfig, "jobs")
 	add(users.New(cfg.Collectors.Users), cfg.Collectors.Users.CollectorConfig, "slow")
+	add(gpfs.New(cfg.Collectors.GPFS), cfg.Collectors.GPFS.CollectorConfig, "slow")
 }
 
 func Cluster(r *collector.Runner, cfg config.Config) {

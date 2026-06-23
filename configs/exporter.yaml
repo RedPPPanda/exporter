@@ -29,6 +29,7 @@ metrics:
             - oom
             - ipmi
             - users
+            - gpfs
     endpoints:
         - path: /metrics/fast
           groups:
@@ -567,3 +568,5 @@ collectors:
         enabled: false
         interval: 1m0s
         timeout: 10s
+        command: /usr/lpp/mmfs/bin/mmpmon
+        filesystems: []

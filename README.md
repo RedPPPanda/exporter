@@ -193,6 +193,7 @@ cluster_ext_slurm_job_state{state="running"} == 1
 | `oom` | 默认关闭 | `5m` | `10s` | `slow` | journal/dmesg 中 OOM 事件 | `5m-10m` |
 | `ipmi` | 启用 | `10m` | `30s` | `slow` | IPMI 温度、风扇、电压、功率、硬件状态 | `10m-30m` |
 | `users` | 启用 | `5m` | `10s` | `slow` | 当前登录会话，僵尸进程开关默认关闭 | `5m-10m` |
+| `gpfs` | 默认关闭 | `1m` | `10s` | `slow` | 本机 GPFS `mmpmon fs_io_s` 读写吞吐和 IOPS | `1m-5m` |
 | `slurm` | 启用 | `30s` | `10s` | `jobs` | 当前节点 Slurm job、cgroup、进程 CPU/RSS/IO、GPU 归属 | `30s-60s` |
 | `slurm_program` | 启用 | `1m` | `10s` | `jobs` | 本机运行 job 的程序分类和进程数 | `1m-5m` |
 
@@ -2188,15 +2189,48 @@ cluster_ext_gpfs_api_node_write_bps{cluster,node}
 ```yaml
 gpfs:
   enabled: false
-  interval: 60s
+  interval: 1m0s
   timeout: 10s
+  command: /usr/lpp/mmfs/bin/mmpmon
+  filesystems: []
 ```
 
 说明：
 
-- 当前只是预留配置。
+- 节点侧 collector，执行 `echo "once fs_io_s" | mmpmon -p -s` 读取本机 GPFS 文件系统 IO counter。
+- 每次 exporter 调度只采样一次，不在 collector 内部 sleep；第二次及后续采集会用本次和上次 counter 差值除以实际时间间隔，输出过去一个采集周期内的平均速率。
+- `command`：`mmpmon` 路径。默认 `/usr/lpp/mmfs/bin/mmpmon`。
+- `filesystems`：只输出指定 GPFS 文件系统；空列表表示输出 `mmpmon` 返回的全部文件系统。
 - 现在 GPFS 挂载会被 filesystem collector 当普通文件系统采集容量和健康状态。
 - 后续可以接入 `mmlsfs`、`mmdf`、`mmhealth`、`mmdiag` 等命令采集 GPFS 专有状态。
+
+采集字段来自 `fs_io_s`：
+
+```text
+_br_  -> read bytes counter
+_bw_  -> write bytes counter
+_rdc_ -> read operation counter
+_wc_  -> write operation counter
+_t_/_tu_ -> sample timestamp
+```
+
+输出指标：
+
+```text
+node_ext_gpfs_scrape_up
+node_ext_gpfs_collect_error{reason}
+node_ext_gpfs_filesystems
+node_ext_gpfs_fs_read_bytes_total{filesystem}
+node_ext_gpfs_fs_write_bytes_total{filesystem}
+node_ext_gpfs_fs_reads_total{filesystem}
+node_ext_gpfs_fs_writes_total{filesystem}
+node_ext_gpfs_fs_read_bytes_per_second{filesystem}
+node_ext_gpfs_fs_write_bytes_per_second{filesystem}
+node_ext_gpfs_fs_read_iops{filesystem}
+node_ext_gpfs_fs_write_iops{filesystem}
+```
+
+首次采集只建立 baseline，不输出 `*_per_second` / `*_iops`；等待一个 `interval` 后第二次采集才会出现速率。
 
 ## 故障隔离
 

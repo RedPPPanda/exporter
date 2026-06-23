@@ -149,7 +149,7 @@ func (ui *UI) mainMenu() error {
 		case "28":
 			ui.editUsers()
 		case "29":
-			ui.editCollector("collectors.gpfs", &ui.cfg.Collectors.GPFS)
+			ui.editGPFS()
 		case "p":
 			ui.printConfig()
 		case "s":
@@ -165,6 +165,29 @@ func (ui *UI) mainMenu() error {
 			return nil
 		default:
 			ui.message("无效选择")
+		}
+	}
+}
+
+func (ui *UI) editGPFS() {
+	for {
+		ui.clear()
+		c := &ui.cfg.Collectors.GPFS
+		fmt.Println("collectors.gpfs")
+		fmt.Println("1. 通用参数")
+		fmt.Println("2. command:", c.Command)
+		fmt.Println("3. filesystems:", strings.Join(c.Filesystems, ", "))
+		fmt.Println("b. 返回")
+		switch ui.prompt("选择") {
+		case "1":
+			ui.editCollector("collectors.gpfs", &c.CollectorConfig)
+		case "2":
+			c.Command = ui.promptDefault("command", c.Command)
+			ui.dirty = true
+		case "3":
+			ui.editStringList("filesystems", &c.Filesystems)
+		case "b":
+			return
 		}
 	}
 }
