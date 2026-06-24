@@ -413,9 +413,12 @@ type GPFSAPIIdentityCacheConfig struct {
 }
 
 type GPFSConfig struct {
-	CollectorConfig `yaml:",inline"`
-	Command         string   `yaml:"command"`
-	Filesystems     []string `yaml:"filesystems"`
+	CollectorConfig        `yaml:",inline"`
+	Command                string   `yaml:"command"`
+	Filesystems            []string `yaml:"filesystems"`
+	CollectFSIO            bool     `yaml:"collect_fs_io"`
+	CollectLocIO           bool     `yaml:"collect_loc_io"`
+	IncludeMMPMonNodeLabel bool     `yaml:"include_mmpmon_node_label"`
 }
 
 type UsersConfig struct {
@@ -616,7 +619,14 @@ func Default() Config {
 				},
 			},
 			Users: UsersConfig{CollectorConfig: enabled(300*time.Second, 10*time.Second), CollectLoginSessions: false, CollectLoginHistory: false, LoginHistoryLimit: 100, CollectZombieProcesses: false},
-			GPFS:  GPFSConfig{CollectorConfig: CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}}, Command: "/usr/lpp/mmfs/bin/mmpmon", Filesystems: []string{}},
+			GPFS: GPFSConfig{
+				CollectorConfig:        CollectorConfig{Enabled: false, Interval: Duration{60 * time.Second}, Timeout: Duration{10 * time.Second}},
+				Command:                "/usr/lpp/mmfs/bin/mmpmon",
+				Filesystems:            []string{},
+				CollectFSIO:            true,
+				CollectLocIO:           true,
+				IncludeMMPMonNodeLabel: false,
+			},
 		},
 	}
 }

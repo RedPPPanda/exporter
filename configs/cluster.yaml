@@ -553,3 +553,6 @@ collectors:
         timeout: 10s
         command: /usr/lpp/mmfs/bin/mmpmon
         filesystems: []
+        collect_fs_io: true
+        collect_loc_io: true
+        include_mmpmon_node_label: false

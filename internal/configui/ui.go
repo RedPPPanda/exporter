@@ -177,6 +177,9 @@ func (ui *UI) editGPFS() {
 		fmt.Println("1. 通用参数")
 		fmt.Println("2. command:", c.Command)
 		fmt.Println("3. filesystems:", strings.Join(c.Filesystems, ", "))
+		fmt.Println("4. collect_fs_io:", yesNo(c.CollectFSIO))
+		fmt.Println("5. collect_loc_io:", yesNo(c.CollectLocIO))
+		fmt.Println("6. include_mmpmon_node_label:", yesNo(c.IncludeMMPMonNodeLabel))
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -186,6 +189,15 @@ func (ui *UI) editGPFS() {
 			ui.dirty = true
 		case "3":
 			ui.editStringList("filesystems", &c.Filesystems)
+		case "4":
+			c.CollectFSIO = ui.promptBool("collect_fs_io", c.CollectFSIO)
+			ui.dirty = true
+		case "5":
+			c.CollectLocIO = ui.promptBool("collect_loc_io", c.CollectLocIO)
+			ui.dirty = true
+		case "6":
+			c.IncludeMMPMonNodeLabel = ui.promptBool("include_mmpmon_node_label", c.IncludeMMPMonNodeLabel)
+			ui.dirty = true
 		case "b":
 			return
 		}

@@ -23,18 +23,58 @@ _n_ ignored _fs_ scratch _br_ 4096 _bw_ 8192 _rdc_ 1 _wc_ 2 _t_ 1710000001 _tu_ 
 }
 
 func TestSampleElapsedPrefersMMPMonTimestamp(t *testing.T) {
-	prev := sample{timestamp: 100, wallTime: time.Unix(0, 0)}
-	cur := sample{timestamp: 160, wallTime: time.Unix(10, 0)}
-	if got := sampleElapsed(prev, cur); got != 60 {
+	if got := sampleElapsed(100, 160, time.Unix(0, 0), time.Unix(10, 0)); got != 60 {
 		t.Fatalf("sampleElapsed()=%v, want 60", got)
 	}
 }
 
 func TestSampleElapsedFallsBackToWallTime(t *testing.T) {
-	prev := sample{wallTime: time.Unix(10, 0)}
-	cur := sample{wallTime: time.Unix(40, 0)}
-	if got := sampleElapsed(prev, cur); got != 30 {
+	if got := sampleElapsed(0, 0, time.Unix(10, 0), time.Unix(40, 0)); got != 30 {
 		t.Fatalf("sampleElapsed()=%v, want 30", got)
+	}
+}
+
+func TestParseLocIOSamples(t *testing.T) {
+	raw := `
+mmpmon node 10.10.22.101 name cnode01-ib0 loc_io_s OK
+cluster:              ece_cluster.io01
+filesystem:                 gpfs
+pool:                          *
+timestamp:            1782266957/978285
+bytes read:           301521800728576
+local bytes read:              100
+bytes written:        4846409388032
+local bytes written:           32
+reads:                70276514971
+local reads:                   7
+writes:                564820982
+local writes:                  2
+`
+	got := parseLocIOSamples(raw, time.Unix(1, 0))
+	if len(got) != 1 {
+		t.Fatalf("len(got)=%d, want 1", len(got))
+	}
+	s := got[0]
+	if s.mmpmonNode != "cnode01-ib0" || s.gpfsCluster != "ece_cluster.io01" || s.filesystem != "gpfs" || s.pool != "*" {
+		t.Fatalf("labels parsed incorrectly: %+v", s)
+	}
+	if s.timestamp != 1782266957.978285 {
+		t.Fatalf("timestamp=%v, want 1782266957.978285", s.timestamp)
+	}
+	if s.remoteReadBytes != 301521800728476 {
+		t.Fatalf("remoteReadBytes=%v", s.remoteReadBytes)
+	}
+	if s.remoteWriteBytes != 4846409388000 {
+		t.Fatalf("remoteWriteBytes=%v", s.remoteWriteBytes)
+	}
+	if s.remoteReads != 70276514964 || s.remoteWrites != 564820980 {
+		t.Fatalf("remote ops parsed incorrectly: reads=%v writes=%v", s.remoteReads, s.remoteWrites)
+	}
+}
+
+func TestCounterDiffDoesNotGoNegative(t *testing.T) {
+	if got := counterDiff(20, 10); got != 0 {
+		t.Fatalf("counterDiff()=%v, want 0", got)
 	}
 }
 
