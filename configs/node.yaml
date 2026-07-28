@@ -16,19 +16,21 @@ metrics:
             - filesystem
             - ib
             - nvidia
+            - gpfs
         jobs:
             - slurm
             - slurm_program
+        long:
+            - edac
+            - pcie_aer
+            - oom
+            - ipmi
+            - users
         slow:
             - textfile
             - checks
             - services
-            - edac
-            - pcie_aer
             - netdev_stats
-            - oom
-            - ipmi
-            - users
     endpoints:
         - path: /metrics/fast
           groups:
@@ -42,16 +44,20 @@ metrics:
           groups:
             - jobs
           collectors: []
+        - path: /metrics/long
+          groups:
+            - long
+          collectors: []
 runtime:
     collection_jitter_ratio: 0.1
 collectors:
     system:
         enabled: true
-        interval: 10s
+        interval: 30s
         timeout: 3s
     network:
         enabled: true
-        interval: 10s
+        interval: 30s
         timeout: 3s
         exclude_interfaces:
             - ^lo$
@@ -174,7 +180,7 @@ collectors:
         enabled: true
         interval: 30s
         timeout: 5s
-        prefer: auto
+        prefer: sysfs
         sysfs_base_path: /sys/class/infiniband
         counter_path_templates:
             - '{base}/{hca}/ports/{port}/counters'
@@ -190,7 +196,7 @@ collectors:
             - /sys/devices
         max_walk_depth: 12
     netdev_stats:
-        enabled: false
+        enabled: true
         interval: 1m0s
         timeout: 5s
         exclude_interfaces:
@@ -226,7 +232,7 @@ collectors:
         include_messages: false
         max_messages: 20
     nvidia:
-        enabled: true
+        enabled: false
         interval: 30s
         timeout: 10s
         command: nvidia-smi
@@ -245,14 +251,11 @@ collectors:
     ipmi:
         enabled: true
         interval: 10m0s
-        timeout: 30s
+        timeout: 1m0s
         command: ipmitool
         mode: sensor list
         include_sensors:
-            - .*Temp.*
-            - .*Fan.*
-            - .*Power.*
-            - .*Volt.*
+            - .*
         exclude_sensors: []
     slurm:
         enabled: true
@@ -298,7 +301,7 @@ collectors:
     slurm_program:
         enabled: true
         interval: 1m0s
-        timeout: 10s
+        timeout: 30s
         include_user_label: true
         include_job_info: true
         include_process_info: false
@@ -306,13 +309,13 @@ collectors:
         squeue: squeue
         scontrol: scontrol
         node_name: ""
-        scheduler_enabled: false
-        scontrol_fallback: true
-        scontrol_cache_ttl: 24h0m0s
-        scontrol_retry_ttl: 1m0s
         states:
             - RUNNING
             - COMPLETING
+        scheduler_enabled: true
+        scontrol_fallback: true
+        scontrol_cache_ttl: 24h0m0s
+        scontrol_retry_ttl: 1m0s
         cgroup:
             enabled: true
             roots:
@@ -463,33 +466,12 @@ collectors:
         sacct: sacct
         since: 24h
         include_states:
-            - BOOT_FAIL
-            - CANCELLED
-            - COMPLETED
-            - DEADLINE
-            - FAILED
-            - NODE_FAIL
             - OUT_OF_MEMORY
-            - PREEMPTED
-            - TIMEOUT
-            - LAUNCH_FAILED
-            - RECONFIG_FAIL
-            - REVOKED
-            - SPECIAL_EXIT
             - OOM
+            - FAILED
+            - CANCELLED
         terminal_cache_ttl: 720h0m0s
         terminal_cache_path: /var/lib/cluster-metrics-exporter/slurm_terminal_job_cache.json
-    ib_switch_ports:
-        enabled: false
-        interval: 1m0s
-        timeout: 2s
-        command: perfquery
-        local_hca: mlx5_0
-        local_port: "1"
-        mapping_file: /usr/local/etc/node-metrics-exporter/ib-switch-mapping.csv
-        max_concurrency: 3
-        valid_headroom_ratio: 1.05
-        switches: []
     gpfs_api:
         enabled: false
         interval: 30s
@@ -555,15 +537,28 @@ collectors:
             negative_ttl: 1h0m0s
             persist_path: /var/lib/cluster-metrics-exporter/gpfs_identity_cache.json
             max_lookups_per_collect: 500
+    ib_switch_ports:
+        enabled: false
+        interval: 1m0s
+        timeout: 2s
+        command: perfquery
+        local_hca: mlx5_0
+        local_port: "1"
+        mapping_file: /usr/local/etc/node-metrics-exporter/ib-switch-mapping.csv
+        max_concurrency: 3
+        valid_headroom_ratio: 1.05
+        switches: []
     users:
         enabled: true
         interval: 5m0s
         timeout: 10s
-        collect_login_sessions: false
+        collect_login_sessions: true
         collect_login_history: false
         login_history_limit: 100
         collect_zombie_processes: false
     gpfs:
-        enabled: false
+        enabled: true
         interval: 1m0s
         timeout: 10s
+        command: /usr/lpp/mmfs/bin/mmpmon
+        filesystems: []
