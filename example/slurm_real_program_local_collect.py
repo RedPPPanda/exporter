@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-# Replacement version: Slurm-only fallback + local application rules + sleep-only fallback + SRA Toolkit + Wannier90/postw90 classification.
+# Replacement version: full /proc executable-path detection + curated HPC application rules + safe executable-name fallback.
 
 import os
 import re
@@ -61,6 +61,12 @@ PROGRAM_CACHE_DIR = os.environ.get(
 )
 MAX_SCRIPT_SCAN_BYTES = int(os.environ.get("SLURM_REAL_PROGRAM_MAX_SCRIPT_SCAN_BYTES", str(256 * 1024)))
 
+# 对未进入白名单、但 /proc/<pid>/exe 能确认是真实本地二进制的程序，
+# 使用其稳定可执行文件名作为 program，避免大量真实软件落入 other。
+# 仅使用真实 exe 名，不使用输入文件名、脚本参数或样本名，控制标签基数。
+GENERIC_EXECUTABLE_FALLBACK = os.environ.get("GENERIC_EXECUTABLE_FALLBACK", "1") == "1"
+GENERIC_PROGRAM_MAX_LEN = int(os.environ.get("SLURM_REAL_PROGRAM_GENERIC_MAX_LEN", "80"))
+
 STATE_MAP = {
     "R": "RUNNING",
     "RUNNING": "RUNNING",
@@ -110,6 +116,15 @@ ANSYS_RE = re.compile(r"^(fluent|cfx5solve|ansys[0-9]*|ansysli_server)$")
 COMSOL_RE = re.compile(r"^(comsol|comsolbatch)$")
 ABAQUS_RE = re.compile(r"^(abaqus|standard|explicit|pre)$")
 OPENMX_RE = re.compile(r"^(openmx|openmx_mpi)(\..*)?$")
+
+# Site/local applications observed in production.
+AMRVAC_RE = re.compile(r"^amrvac(?:[._-].*)?$")
+ICON_RE = re.compile(r"^icon(?:\.exe)?$")
+DQMC_RE = re.compile(r"^dqmc(?:[._-].*)?(?:\.x|\.exe|\.out)?$")
+OPENCFD_RE = re.compile(r"^opencfd(?:[._-].*)?(?:\.out|\.exe)?$")
+BISMARK_RE = re.compile(r"^(?:bismark|bismark_methylation_extractor|deduplicate_bismark|bam2nuc|coverage2cytosine)(?:\.pl)?$")
+WOLFRAM_RE = re.compile(r"^(?:wolframkernel|mathkernel|mathematica)(?:\.bin|\.exe)?$")
+DECONWOLF_RE = re.compile(r"^(?:deconwolf|deconwolf-cli)$")
 
 QE_BASES = set([
     "pw.x", "ph.x", "cp.x", "pp.x", "dos.x", "bands.x", "projwfc.x", "matdyn.x", "q2r.x",
@@ -314,6 +329,32 @@ EXACT_BASE_MAP = {
     # CORSAIR hybrid simulation executable
     "corsair_rhybrid": "corsair",
     "corsair": "corsair",
+
+    # Additional site applications observed in real jobs
+    "amrvac": "amrvac",
+    "icon": "icon",
+    "icon.exe": "icon",
+    "dqmc": "dqmc",
+    "opencfd": "opencfd",
+    "deconwolf": "deconwolf",
+    "deconwolf-cli": "deconwolf",
+    "wolframkernel": "mathematica",
+    "mathkernel": "mathematica",
+    "mathematica": "mathematica",
+    "bismark": "bismark",
+    "bismark_methylation_extractor": "bismark",
+    "deduplicate_bismark": "bismark",
+    "bam2nuc": "bismark",
+    "coverage2cytosine": "bismark",
+
+    # Additional runtimes. Specific applications still win through argv/path rules.
+    "perl": "perl",
+    "perl5": "perl",
+    "ruby": "ruby",
+    "node": "node",
+    "nodejs": "node",
+    "ipython": "python",
+    "ipython3": "python",
 }
 
 EXACT_BASE_MAP.update(BIO_BASES)
@@ -331,9 +372,14 @@ DOMAIN_PROGRAMS = set([
     "codex",
     "cado-nfs", "wrf", "ansys", "comsol", "abaqus", "openmx",
     "gaussian_splatting", "corsair", "hamers", "halign",
+    "deconwolf", "opencfd", "amrvac", "icon", "dqmc", "bismark", "mathematica",
 ])
 
-INTERPRETER_PROGRAMS = set(["python", "r", "julia", "matlab", "java"])
+INTERPRETER_PROGRAMS = set(["python", "r", "julia", "matlab", "java", "perl", "ruby", "node"])
+RUNTIME_WRAPPER_BASES = set([
+    "python", "python2", "python3", "pypy", "pypy3", "perl", "perl5",
+    "ruby", "java", "node", "nodejs", "r", "rscript", "julia",
+])
 
 
 def run_cmd(cmd, timeout=CMD_TIMEOUT):
@@ -592,10 +638,22 @@ def uid_to_user(uid):
         return str(uid)
 
 
-def read_exe_base(pid):
+def read_exe_path(pid):
+    """Return the full executable path; full path is essential for generic names such as dw/main."""
     try:
-        exe = os.readlink("/proc/%s/exe" % pid)
-        return os.path.basename(exe)
+        return os.readlink("/proc/%s/exe" % pid)
+    except Exception:
+        return ""
+
+
+def read_exe_base(pid):
+    exe = read_exe_path(pid)
+    return os.path.basename(exe) if exe else ""
+
+
+def read_cwd_path(pid):
+    try:
+        return os.readlink("/proc/%s/cwd" % pid)
     except Exception:
         return ""
 
@@ -738,7 +796,9 @@ def scan_procs(match_jobid):
         uid, ppid, comm = parse_status(pid)
         user = uid_to_user(uid)
         argv = read_cmdline(pid)
-        exe_base = read_exe_base(pid)
+        exe_path = read_exe_path(pid)
+        exe_base = os.path.basename(exe_path) if exe_path else ""
+        cwd_path = read_cwd_path(pid)
         env = read_proc_env(pid)
 
         ids = []
@@ -771,7 +831,9 @@ def scan_procs(match_jobid):
             "user": user,
             "comm": comm,
             "argv": argv,
+            "exe_path": exe_path,
             "exe_base": exe_base,
+            "cwd_path": cwd_path,
             "env": env,
             "assigned_jobid": assigned,
             "raw_jobids": raw_ids,
@@ -789,6 +851,7 @@ def base_name(x):
         return ""
 
     s = os.path.basename(s)
+    s = re.sub(r"\s+\(deleted\)$", "", s).strip()
     # Login shells may appear as "-bash"; normalize them back to "bash".
     s = s.lstrip("-")
     return s.lower()
@@ -871,6 +934,27 @@ def canonical_from_base(base):
     if OPENMX_RE.match(b):
         return "openmx", 100
 
+    if AMRVAC_RE.match(b):
+        return "amrvac", 110
+
+    if ICON_RE.match(b):
+        return "icon", 110
+
+    if DQMC_RE.match(b):
+        return "dqmc", 110
+
+    if OPENCFD_RE.match(b):
+        return "opencfd", 110
+
+    if BISMARK_RE.match(b):
+        return "bismark", 110
+
+    if WOLFRAM_RE.match(b):
+        return "mathematica", 110
+
+    if DECONWOLF_RE.match(b):
+        return "deconwolf", 110
+
     if b in EXACT_BASE_MAP:
         prog = EXACT_BASE_MAP[b]
 
@@ -899,6 +983,54 @@ def canonical_from_argv(argv):
 
     joined = " ".join(str(x) for x in argv).lower()
     bases = [base_name(x) for x in argv]
+
+    # classify_proc supplies: full_exe_path + original argv. For a normal process
+    # the first two basenames are therefore duplicates; for script/metadata input
+    # argv[0] is simply the first item. Only wrappers/interpreters are allowed to
+    # expose later tokens as executable candidates. Utilities such as `cat icon`
+    # must not be mistaken for the ICON application.
+    driver = bases[0] if bases else ""
+    if driver in WRAPPER_BASES or driver in RUNTIME_WRAPPER_BASES or INTERPRETER_RE.match(driver):
+        exec_bases = bases
+    else:
+        exec_bases = bases[:1]
+
+    primary_bases = bases[:2]
+
+    # Deconwolf often runs a deliberately short binary named "dw".
+    # Only map dw when the executable path identifies the deconwolf installation.
+    if ("/deconwolf/" in joined or "/builddir/dw" in joined) and any(
+        b in ("dw", "deconwolf", "deconwolf-cli") for b in primary_bases
+    ):
+        return "deconwolf", 140
+
+    # OpenCFD site build, for example ./opencfd-sc3.1.out.
+    if any(OPENCFD_RE.match(b) for b in exec_bases):
+        return "opencfd", 135
+
+    # MPI-AMRVAC and ICON weather/climate model.
+    if any(AMRVAC_RE.match(b) for b in exec_bases):
+        return "amrvac", 135
+    if any(ICON_RE.match(b) for b in exec_bases):
+        return "icon", 130
+
+    # DQMC builds may use versioned names, or a generic main binary inside a dqmc tree.
+    if any(DQMC_RE.match(b) for b in exec_bases):
+        return "dqmc", 130
+    if "/dqmc/" in joined and any(b in ("main", "a.out") for b in primary_bases):
+        return "dqmc", 128
+
+    # Bismark is commonly launched as: perl /path/to/bismark ...
+    if any(BISMARK_RE.match(b) for b in exec_bases) or (
+        "/bismark/" in joined and any(b.startswith("bismark") for b in exec_bases)
+    ):
+        return "bismark", 135
+
+    # Mathematica kernel processes should not fall through as generic helper names.
+    if any(WOLFRAM_RE.match(b) for b in exec_bases):
+        return "mathematica", 135
+    if bases and (("/mathematica/" in str(argv[0]).lower()) or ("/wolfram/" in str(argv[0]).lower())):
+        return "mathematica", 132
 
     # HAMeRS: many builds execute a generic binary named "main".
     # Detect by path instead of mapping every "main" process to HAMeRS.
@@ -1015,6 +1147,64 @@ def canonical_from_argv(argv):
     return None, 0
 
 
+GENERIC_PROGRAM_DENY = set([
+    "main", "a.out", "run", "runner", "worker", "server", "client", "launcher",
+    "test", "example", "demo", "unknown", "none",
+])
+GENERIC_SCRIPT_EXTENSIONS = (".sh", ".bash", ".csh", ".tcsh", ".zsh", ".py", ".pyc", ".r", ".pl", ".rb")
+
+
+def normalize_generic_program_name(value):
+    """
+    Convert a verified executable basename into a stable low-cardinality label.
+    This intentionally does not inspect arbitrary argv arguments or input files.
+    """
+    b = base_name(value)
+    if not b:
+        return ""
+
+    b = re.sub(r"\s+\(deleted\)$", "", b).strip()
+    if not b or b in IGNORE_BASES or b in GENERIC_PROGRAM_DENY:
+        return ""
+    if SLURMSTEPD_DYNAMIC_RE.match(b):
+        return ""
+    if b.endswith(GENERIC_SCRIPT_EXTENSIONS):
+        return ""
+    if b.startswith("[") and b.endswith("]"):
+        return ""
+    if re.match(r"^[0-9._-]+$", b):
+        return ""
+
+    # Preserve meaningful internal separators while removing executable suffix noise.
+    b = re.sub(r"\.(?:exe|bin|out)$", "", b)
+    b = re.sub(r"[^a-z0-9._+-]+", "_", b).strip("._-+")
+    if len(b) < 2:
+        return ""
+    return sanitize_label_value(b, GENERIC_PROGRAM_MAX_LEN)
+
+
+def generic_program_from_proc(proc):
+    if not GENERIC_EXECUTABLE_FALLBACK:
+        return None, 0
+
+    # /proc/<pid>/exe is the authoritative executable. It cannot be an input file.
+    exe_base = proc.get("exe_base") or ""
+    prog = normalize_generic_program_name(exe_base)
+    if prog:
+        return prog, 35
+
+    # Permission/race fallback: use argv[0] only when it looks executable, not a script.
+    argv = proc.get("argv") or []
+    if argv:
+        a0 = str(argv[0])
+        if "/" in a0 or a0.startswith("."):
+            prog = normalize_generic_program_name(a0)
+            if prog:
+                return prog, 30
+
+    return None, 0
+
+
 def extract_script_info(argv, program):
     """
     脚本信息只用于 slurm_real_program_local_job_script_info，默认关闭。
@@ -1069,8 +1259,24 @@ def classify_proc(proc):
     argv = proc.get("argv") or []
     bases_to_check = []
 
-    # 先识别整条命令行里的真实应用，例如 java align2.BBMap -> bbmap
-    best = canonical_from_argv(argv)
+    # Keep full executable/cwd paths in the context. This is what distinguishes
+    # /deconwolf/builddir/dw from an unrelated binary also named dw.
+    context_words = []
+    if proc.get("exe_path"):
+        context_words.append(proc.get("exe_path"))
+    context_words.extend(argv)
+    if proc.get("cwd_path"):
+        context_words.append(proc.get("cwd_path"))
+
+    env = proc.get("env") or {}
+    for key in ("PWD", "SLURM_SUBMIT_DIR", "CONDA_PREFIX", "EBROOTDECONWOLF", "EBROOTMATHEMATICA"):
+        value = env.get(key)
+        if value:
+            context_words.append(value)
+
+    # First recognize the complete command/path context, e.g. perl .../bismark
+    # or /deconwolf/builddir/dw.
+    best = canonical_from_argv(context_words)
 
     if proc.get("exe_base"):
         bases_to_check.append(proc.get("exe_base"))
@@ -1086,12 +1292,20 @@ def classify_proc(proc):
         if prio > best[1]:
             best = (prog, prio)
 
-    # wrapper/container 后面的参数里可能是真实程序。
-    # 这里只接收白名单领域程序，避免把输入文件、样本名打成 program。
-    for a in argv[1:]:
-        prog, prio = canonical_from_base(a)
-        if prog in DOMAIN_PROGRAMS and prio >= best[1]:
-            best = (prog, prio)
+    # Only wrappers/interpreters are allowed to expose later argv tokens as a
+    # potential executable. A utility command such as `cat icon` must not be
+    # classified as the ICON application merely because an input file is named icon.
+    argv0 = base_name(argv[0]) if argv else ""
+    if argv0 in WRAPPER_BASES or argv0 in RUNTIME_WRAPPER_BASES or INTERPRETER_RE.match(argv0):
+        for a in argv[1:]:
+            prog, prio = canonical_from_base(a)
+            if prog in DOMAIN_PROGRAMS and prio >= best[1]:
+                best = (prog, prio)
+
+    # Finally, for an otherwise unknown compiled executable, keep its actual
+    # executable name instead of "other". This does not inspect arbitrary args.
+    if not best[0]:
+        best = generic_program_from_proc(proc)
 
     return best
 
@@ -1332,6 +1546,64 @@ def strip_shell_line_comment(line):
     return "".join(out).strip()
 
 
+
+def split_shell_segments(line):
+    """Split a shell line on ;, &&, || and | while respecting simple quotes/escapes."""
+    out = []
+    buf = []
+    quote = ""
+    esc = False
+    i = 0
+
+    while i < len(line):
+        ch = line[i]
+        if esc:
+            buf.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\":
+            buf.append(ch)
+            esc = True
+            i += 1
+            continue
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = ""
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+
+        two = line[i:i + 2]
+        if two in ("&&", "||"):
+            part = "".join(buf).strip()
+            if part:
+                out.append(part)
+            buf = []
+            i += 2
+            continue
+        if ch in (";", "|"):
+            part = "".join(buf).strip()
+            if part:
+                out.append(part)
+            buf = []
+            i += 1
+            continue
+
+        buf.append(ch)
+        i += 1
+
+    part = "".join(buf).strip()
+    if part:
+        out.append(part)
+    return out
+
+
 def script_candidate_lines(content):
     """
     从 sbatch/bash 脚本中提取可能执行真实程序的行。
@@ -1360,10 +1632,10 @@ def script_candidate_lines(content):
         buf = ""
 
         if line:
-            joined.append(line)
+            joined.extend(split_shell_segments(line))
 
     if buf.strip():
-        joined.append(buf.strip())
+        joined.extend(split_shell_segments(buf.strip()))
 
     skip_first = set([
         "module", "ml", "source", ".", "cd", "export", "unset", "ulimit", "umask",
@@ -1379,16 +1651,15 @@ def script_candidate_lines(content):
         if not words:
             continue
 
-        first = base_name(words[0])
-
-        if first in skip_first:
-            continue
-
         # 去掉常见前置赋值：OMP_NUM_THREADS=8 srun ...
         while words and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*", words[0]):
             words = words[1:]
 
         if not words:
+            continue
+
+        first = base_name(words[0])
+        if first in skip_first:
             continue
 
         out.append(words)
@@ -1427,6 +1698,26 @@ def infer_program_from_script(path):
         prog, prio = classify_words(words)
         if prog and prio > best[1]:
             best = (prog, prio)
+
+    return best
+
+
+def infer_program_from_process_scripts(plist):
+    """Scan small script files referenced by local Slurm wrapper processes."""
+    best = (None, 0)
+    seen = set()
+
+    for p in plist or []:
+        for arg in (p.get("argv") or [])[1:]:
+            path = str(arg).strip()
+            if not path or path.startswith("-") or path in seen:
+                continue
+            if not (path.endswith((".sh", ".bash", ".csh", ".tcsh")) or os.path.basename(path) == "slurm_script"):
+                continue
+            seen.add(path)
+            prog, prio = infer_program_from_script(path)
+            if prog and prio > best[1]:
+                best = (prog, prio)
 
     return best
 
@@ -1598,6 +1889,7 @@ def proc_base_candidates(proc):
     if proc.get("argv"):
         arr.append(base_name(proc["argv"][0]))
 
+    arr.append(base_name(proc.get("exe_path", "")))
     arr.append(base_name(proc.get("exe_base", "")))
     arr.append(base_name(proc.get("comm", "")))
 
@@ -1713,10 +2005,15 @@ def classify_jobs(sq_jobs, procs, job_details=None, program_cache=None):
             source = "local_process"
             processes = len(plist)
         else:
+            proc_script_prog, _ = infer_program_from_process_scripts(plist)
             cache_entry = program_cache.get(jid)
             meta_entry = infer_program_from_job_metadata(jid, info, job_details.get(jid))
 
-            if cache_entry:
+            if proc_script_prog:
+                program = proc_script_prog
+                source = "local_script"
+                processes = len(plist)
+            elif cache_entry:
                 program = cache_entry["program"]
                 source = "remote_cache"
                 if plist:
@@ -1841,7 +2138,7 @@ def render_success(
     emit_metric(lines, "slurm_real_program_local_local_jobid_map_total", base, len(local_jobid_map))
 
     remote_cache_jobs = sum(1 for r in results.values() if r.get("source") == "remote_cache")
-    metadata_jobs = sum(1 for r in results.values() if r.get("source") in ("scontrol_metadata", "batch_script"))
+    metadata_jobs = sum(1 for r in results.values() if r.get("source") in ("scontrol_metadata", "batch_script", "local_script"))
     help_type(lines, "slurm_real_program_local_remote_cache_jobs_total", "Jobs classified by cross-node cache from another node.")
     emit_metric(lines, "slurm_real_program_local_remote_cache_jobs_total", base, remote_cache_jobs)
     help_type(lines, "slurm_real_program_local_metadata_fallback_jobs_total", "Jobs classified by Slurm metadata or batch script fallback.")
@@ -2019,4 +2316,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-

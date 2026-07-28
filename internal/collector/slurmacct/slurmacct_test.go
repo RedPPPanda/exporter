@@ -38,6 +38,65 @@ func TestParseSlurmDuration(t *testing.T) {
 	}
 }
 
+func TestSinceStartAtUsesExactDurationWindow(t *testing.T) {
+	now := time.Date(2026, 7, 28, 15, 4, 5, 0, time.UTC)
+	cases := map[string]string{
+		"2h":         "2026-07-28T13:04:05",
+		"24h":        "2026-07-27T15:04:05",
+		"2026-07-01": "2026-07-01",
+	}
+	for input, want := range cases {
+		if got := sinceStartAt(input, now); got != want {
+			t.Fatalf("sinceStartAt(%q)=%q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestAccountingQueryModesFallbackOrder(t *testing.T) {
+	modes := accountingQueryModes()
+	if len(modes) != 8 {
+		t.Fatalf("got %d query modes, want 8", len(modes))
+	}
+	if got := modes[0]; got != (accountingQueryMode{format: accountingArray, delimiter: true, filterStates: true}) {
+		t.Fatalf("first query mode = %#v", got)
+	}
+	if got := modes[len(modes)-1]; got != (accountingQueryMode{format: accountingLegacy, delimiter: false, filterStates: false}) {
+		t.Fatalf("last query mode = %#v", got)
+	}
+}
+
+func TestNumericStepID(t *testing.T) {
+	cases := map[string]struct {
+		step string
+		ok   bool
+	}{
+		"1073183.0":       {step: "0", ok: true},
+		"1073183_2.17":    {step: "17", ok: true},
+		"1073183.batch":   {},
+		"1073183.extern":  {},
+		"1073183":         {},
+		"1073183.0.batch": {},
+	}
+	for input, want := range cases {
+		got, ok := numericStepID(input)
+		if got != want.step || ok != want.ok {
+			t.Fatalf("numericStepID(%q)=(%q, %t), want (%q, %t)", input, got, ok, want.step, want.ok)
+		}
+	}
+}
+
+func TestIsAbnormalStepState(t *testing.T) {
+	if !isAbnormalStepState("FAILED", false) || !isAbnormalStepState("OUT_OF_MEMORY", true) {
+		t.Fatal("failed and OOM steps should be abnormal")
+	}
+	if !isAbnormalStepState("CANCELLED", false) {
+		t.Fatal("cancelled steps should be emitted")
+	}
+	if isAbnormalStepState("COMPLETED", false) {
+		t.Fatal("completed steps should not be emitted")
+	}
+}
+
 func TestTerminalMetricsLocked(t *testing.T) {
 	c := &Collector{
 		terminalCache: map[string]terminalJobEntry{
@@ -71,12 +130,23 @@ func TestTerminalMetricsLocked(t *testing.T) {
 				OOM:       true,
 				ExpiresAt: time.Now().Add(time.Hour).Unix(),
 			},
+			"125.0": {
+				Labels: map[string]string{
+					"job_id":    "125",
+					"step_id":   "0",
+					"state":     "failed",
+					"exit_code": "5:0",
+				},
+				StepID:    "0",
+				ExpiresAt: time.Now().Add(time.Hour).Unix(),
+			},
 		},
 	}
 	out := c.terminalMetricsLocked()
 	assertMetric(t, out, "slurm_acct_job_info", "123")
 	assertMetric(t, out, "slurm_acct_job_elapsed_seconds", "123")
 	assertMetric(t, out, "slurm_oom_job_info", "124")
+	assertMetric(t, out, "slurm_acct_job_step_info", "125")
 	assertScalar(t, out, "slurm_oom_jobs_total", 1)
 }
 
