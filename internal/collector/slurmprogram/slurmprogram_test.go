@@ -1,6 +1,18 @@
 package slurmprogram
 
-import "testing"
+import (
+	"testing"
+
+	"node-metrics-exporter/internal/collector/slurmparse"
+)
+
+func TestParseSqueueJobWithPipeInName(t *testing.T) {
+	line := slurmparse.Format("1073247", "hzhh", "RUNNING", "train|phase-1", "gnode08")
+	parts, ok := slurmparse.SplitExact(line, 5)
+	if !ok || parts[3] != "train|phase-1" {
+		t.Fatalf("squeue job name was not preserved: %#v, ok=%t", parts, ok)
+	}
+}
 
 func TestCanonicalFromArgvRoaryWinsOverPerl(t *testing.T) {
 	got := canonicalFromArgv([]string{"/usr/bin/perl", "/opt/roary/bin/roary", "-e", "--mafft"})

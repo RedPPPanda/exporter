@@ -1620,7 +1620,7 @@ slurm_program:
 squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 ```
 
-其中 `<US>` 是 ASCII Unit Separator 控制字符。代码侧不用可见的 `|` 作为字段分隔，避免用户 job name 等字段里包含 `|` 时把行解析错位。
+其中 `<US>` 是 ASCII Unit Separator 控制字符。代码侧不用可见的 `|` 作为字段分隔，避免用户 job name 等字段里包含 `|` 时把行解析错位；作业名会作为 `job_name` 标签保留。
 
 这样即使启用调度端查询，也不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
 
@@ -1733,7 +1733,7 @@ scontrol show job -d <job_id>
 scontrol show nodes
 ```
 
-其中 `<US>` 是 ASCII Unit Separator 控制字符。扩展字段中，`%F` 是 ArrayJobId，`%K` 是 ArrayTaskId，`%M` 是已运行时间，`%l` 是 time limit，`%S` 是开始时间，`%V` 是提交时间，`%L` 是剩余时间。collector 会先尝试带数组字段的扩展格式；如果现场 Slurm 版本不支持新增字段导致 `squeue` 失败，会自动回退到旧格式并继续采集基础 job/node 指标。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
+其中 `<US>` 是 ASCII Unit Separator 控制字符。扩展字段中，`%F` 是 ArrayJobId，`%K` 是 ArrayTaskId，`%M` 是已运行时间，`%l` 是 time limit，`%S` 是开始时间，`%V` 是提交时间，`%L` 是剩余时间。collector 会先尝试带数组字段的扩展格式；如果现场 Slurm 版本不支持新增字段导致 `squeue` 失败，会自动回退到旧格式并继续采集基础 job/node 指标。首次成功后会在 exporter 进程内缓存可用格式，后续采集不会重复探测。collector 会严格校验字段数和 Slurm 状态，解析失败的行会跳过并计入 `cluster_ext_slurm_job_parse_bad_rows_total`，避免异常 job name 污染 `state/user/partition` 标签。
 
 采集内容：
 
@@ -1842,7 +1842,7 @@ slurm_acct:
 sacct -S <start> -a --state=<include_states> --format=JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition --parsable2 --noheader --delimiter=<US>
 ```
 
-collector 会优先把 `include_states` 下推给 `sacct --state`，避免先拉取所有作业再在 exporter 内过滤；`OOM` 是 exporter 兼容别名，不会传给 `sacct --state`。如果现场 `sacct` 不支持 `ArrayJobID/ArrayTaskID`、`--delimiter` 或某些 state 参数，collector 会回退到旧字段、默认 `|` 分隔或无 state 过滤，并通过字段数和状态校验跳过异常行。
+collector 会优先把 `include_states` 下推给 `sacct --state`，避免先拉取所有作业再在 exporter 内过滤；`OOM` 是 exporter 兼容别名，不会传给 `sacct --state`。如果现场 `sacct` 不支持 `ArrayJobID/ArrayTaskID`、`--delimiter` 或某些 state 参数，collector 会回退到旧字段、默认 `|` 分隔或无 state 过滤，并通过字段数和状态校验跳过异常行。首次成功后会在 exporter 进程内缓存兼容查询方式，后续采集不再重复探测。
 
 采集内容：
 
@@ -1856,6 +1856,7 @@ cluster_ext_slurm_acct_job_start_timestamp_seconds{job_id="12345",job_name="trai
 cluster_ext_slurm_acct_job_end_timestamp_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
 cluster_ext_slurm_acct_job_elapsed_seconds{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
 cluster_ext_slurm_acct_job_alloc_cpus{job_id="12345",job_name="train",user="alice",state="completed",exit_code="0:0",nodes="gnode01",partition="gpu",req_mem="80G"}
+cluster_ext_slurm_acct_job_step_info{job_id="12345",step_id="0",job_name="hydra_bstrap_proxy",state="failed",exit_code="5:0",nodes="gnode01"}
 cluster_ext_slurm_acct_terminal_cache_entries
 cluster_ext_slurm_acct_query_window_seconds
 cluster_ext_slurm_acct_parse_bad_rows_total
@@ -1863,13 +1864,14 @@ cluster_ext_slurm_acct_parse_bad_rows_total
 
 说明：
 
-- `since` 支持 Go duration，例如 `24h`；也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
+- `since` 支持 Go duration，例如 `24h` 或 `2h`；duration 会转换为精确到秒的 `sacct -S` 起始时间。也可以直接写 `YYYY-MM-DD` 这类 `sacct -S` 能接受的值。
 - `include_states` 控制哪些终态作业写入缓存；同一个 job_id 写入缓存后，在 `terminal_cache_ttl` 内不会重复从 `sacct` 展开。
 - 大集群上如果 `slurm_acct` 超时，优先缩短 `since`、增大 `timeout`，并确认诊断输出里的 `sacct` 命令带有 `--state`。该过滤能显著降低 accounting 查询输出量。
 - Slurm 官方终态 base state 包括 `BOOT_FAIL/CANCELLED/COMPLETED/DEADLINE/FAILED/NODE_FAIL/OUT_OF_MEMORY/PREEMPTED/TIMEOUT`。`PENDING/RUNNING/SUSPENDED` 不是终态。
 - 由于 `sacct/squeue` 有时会把 flag 作为 state 展示，默认还兼容缓存 `LAUNCH_FAILED/RECONFIG_FAIL/REVOKED/SPECIAL_EXIT`，以及现场常见的 `OOM` 简写。
 - `terminal_cache_path` 是终态作业缓存落盘路径。老配置缺少该字段时会自动使用默认路径；设置为 `"-"` 可禁用落盘。
 - OOM 兼容指标仍保留，判定目前看 `State` 包含 `OOM/OUT_OF_MEMORY`，或 `ExitCode` 以 `137:` 开头。
+- 数字 job step（例如 `12345.0`）的非完成终态会额外输出 `cluster_ext_slurm_acct_job_step_info`，包括 `FAILED`、`CANCELLED`、`NODE_FAIL`、`TIMEOUT` 与 OOM；`.batch`、`.extern` 和正常完成的 step 不输出。该指标复用同一次 `sacct` 查询，不增加 Slurm 查询次数。
 - 该 collector 不应部署在每个计算节点。
 
 ## users collector

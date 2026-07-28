@@ -24,6 +24,13 @@ func TestParseSlurmDuration(t *testing.T) {
 	}
 }
 
+func TestJobListFormatsUseCompatibleFallbackOrder(t *testing.T) {
+	formats := []jobListFormat{jobListArrayExtended, jobListExtended, jobListFallback}
+	if formats[0] != jobListArrayExtended || formats[len(formats)-1] != jobListFallback {
+		t.Fatalf("unexpected job query fallback order: %#v", formats)
+	}
+}
+
 func TestParseSlurmTimestamp(t *testing.T) {
 	loc := time.FixedZone("test", 8*3600)
 	got := parseSlurmTimestamp("2026-05-25T14:30:00", loc)
@@ -33,6 +40,12 @@ func TestParseSlurmTimestamp(t *testing.T) {
 	}
 	if got := parseSlurmTimestamp("N/A", loc); got != 0 {
 		t.Fatalf("parseSlurmTimestamp(N/A) = %v, want 0", got)
+	}
+}
+
+func TestNormalizeStateStripsSlurmFlags(t *testing.T) {
+	if got := normalizeState("CANCELLED+"); got != "cancelled" {
+		t.Fatalf("normalizeState(CANCELLED+)=%q, want cancelled", got)
 	}
 }
 

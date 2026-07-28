@@ -22,12 +22,15 @@ type Collector struct {
 	includeStates     map[string]bool
 	terminalCacheTTL  time.Duration
 	terminalCachePath string
+	queryMu           sync.Mutex
+	queryMode         *accountingQueryMode
 	mu                sync.Mutex
 	terminalCache     map[string]terminalJobEntry
 }
 
 type terminalJobEntry struct {
 	Labels    map[string]string `json:"labels"`
+	StepID    string            `json:"step_id,omitempty"`
 	Submit    float64           `json:"submit,omitempty"`
 	Start     float64           `json:"start,omitempty"`
 	End       float64           `json:"end,omitempty"`
@@ -43,6 +46,12 @@ const (
 	accountingLegacy accountingFormat = iota
 	accountingArray
 )
+
+type accountingQueryMode struct {
+	format       accountingFormat
+	delimiter    bool
+	filterStates bool
+}
 
 type accountingRow struct {
 	jobID, arrayJobID, arrayTaskID, jobName, user, state, exitCode, nodes, submit, start, end, elapsed, allocCPUS, reqMem, partition string
@@ -113,10 +122,15 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		}
 		row := parseAccountingRow(parts, format)
 		jobID := cleanJobID(row.jobID)
-		if jobID == "" || strings.Contains(row.jobID, ".") {
+		stepID, numericStep := numericStepID(row.jobID)
+		if jobID == "" || (strings.Contains(row.jobID, ".") && !numericStep) {
 			continue
 		}
-		if _, exists := c.terminalCache[jobID]; exists {
+		cacheKey := jobID
+		if numericStep {
+			cacheKey += "." + stepID
+		}
+		if _, exists := c.terminalCache[cacheKey]; exists {
 			continue
 		}
 		state := normalizeAcctState(row.state)
@@ -126,24 +140,30 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		}
 		exitCode := strings.TrimSpace(row.exitCode)
 		oom := isOOM(state, exitCode)
+		if numericStep {
+			if !oom && !c.includeStates[state] {
+				continue
+			}
+			if !isAbnormalStepState(state, oom) {
+				continue
+			}
+			labels := accountingLabels(jobID, row, state, exitCode)
+			labels["step_id"] = stepID
+			c.terminalCache[cacheKey] = terminalJobEntry{
+				Labels:    labels,
+				StepID:    stepID,
+				ExpiresAt: now.Add(c.terminalCacheTTL).Unix(),
+			}
+			dirty = true
+			continue
+		}
 		if !oom && !c.includeStates[state] {
 			continue
 		}
 		if !isTerminalState(state) && !oom {
 			continue
 		}
-		labels := map[string]string{
-			"job_id":        jobID,
-			"array_job_id":  normalizeArrayJobID(jobID, row.arrayJobID, row.arrayTaskID),
-			"array_task_id": normalizeArrayTaskID(row.arrayTaskID),
-			"job_name":      limitLabel(row.jobName, 120),
-			"user":          limitLabel(row.user, 80),
-			"state":         strings.ToLower(state),
-			"exit_code":     exitCode,
-			"nodes":         limitLabel(row.nodes, 200),
-			"partition":     limitLabel(row.partition, 80),
-			"req_mem":       limitLabel(row.reqMem, 40),
-		}
+		labels := accountingLabels(jobID, row, state, exitCode)
 		entry := terminalJobEntry{
 			Labels:    labels,
 			Submit:    parseSlurmTimestamp(row.submit, now.Location()),
@@ -154,7 +174,7 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 			OOM:       oom,
 			ExpiresAt: now.Add(c.terminalCacheTTL).Unix(),
 		}
-		c.terminalCache[jobID] = entry
+		c.terminalCache[cacheKey] = entry
 		dirty = true
 	}
 	if dirty {
@@ -172,35 +192,52 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) queryAccounting(ctx context.Context, start string) (string, func(string, int) ([]string, bool), accountingFormat, error) {
-	if raw, split, format, err := c.queryAccountingWithStateFilter(ctx, start, true); err == nil {
-		return raw, split, format, nil
+	c.queryMu.Lock()
+	defer c.queryMu.Unlock()
+
+	if c.queryMode != nil {
+		raw, split, err := c.queryAccountingWithMode(ctx, start, *c.queryMode)
+		return raw, split, c.queryMode.format, err
 	}
-	return c.queryAccountingWithStateFilter(ctx, start, false)
+	var lastErr error
+	for _, mode := range accountingQueryModes() {
+		raw, split, err := c.queryAccountingWithMode(ctx, start, mode)
+		if err == nil {
+			c.queryMode = &mode
+			return raw, split, mode.format, nil
+		}
+		lastErr = err
+	}
+	return "", nil, accountingLegacy, lastErr
 }
 
-func (c *Collector) queryAccountingWithStateFilter(ctx context.Context, start string, filterStates bool) (string, func(string, int) ([]string, bool), accountingFormat, error) {
-	arrayFields := "JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
-	baseArgs := c.sacctBaseArgs(start, filterStates)
-	args := append(append([]string{}, baseArgs...), "--format="+arrayFields, "--parsable2", "--noheader", "--delimiter="+slurmparse.Separator)
-	raw, err := collector.RunCommand(ctx, c.sacct, args...)
-	if err == nil {
-		return raw, slurmparse.SplitExact, accountingArray, nil
+func accountingQueryModes() []accountingQueryMode {
+	return []accountingQueryMode{
+		{format: accountingArray, delimiter: true, filterStates: true},
+		{format: accountingArray, delimiter: false, filterStates: true},
+		{format: accountingLegacy, delimiter: true, filterStates: true},
+		{format: accountingLegacy, delimiter: false, filterStates: true},
+		{format: accountingArray, delimiter: true, filterStates: false},
+		{format: accountingArray, delimiter: false, filterStates: false},
+		{format: accountingLegacy, delimiter: true, filterStates: false},
+		{format: accountingLegacy, delimiter: false, filterStates: false},
 	}
-	args = append(append([]string{}, baseArgs...), "--format="+arrayFields, "--parsable2", "--noheader")
-	raw, err = collector.RunCommand(ctx, c.sacct, args...)
-	if err == nil {
-		return raw, slurmparse.SplitPipeExact, accountingArray, nil
-	}
+}
 
+func (c *Collector) queryAccountingWithMode(ctx context.Context, start string, mode accountingQueryMode) (string, func(string, int) ([]string, bool), error) {
 	fields := "JobID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
-	args = append(append([]string{}, baseArgs...), "--format="+fields, "--parsable2", "--noheader", "--delimiter="+slurmparse.Separator)
-	raw, err = collector.RunCommand(ctx, c.sacct, args...)
-	if err == nil {
-		return raw, slurmparse.SplitExact, accountingLegacy, nil
+	if mode.format == accountingArray {
+		fields = "JobID,ArrayJobID,ArrayTaskID,JobName,User,State,ExitCode,NodeList,Submit,Start,End,Elapsed,AllocCPUS,ReqMem,Partition"
 	}
-	args = append(append([]string{}, baseArgs...), "--format="+fields, "--parsable2", "--noheader")
-	raw, err = collector.RunCommand(ctx, c.sacct, args...)
-	return raw, slurmparse.SplitPipeExact, accountingLegacy, err
+	args := append(c.sacctBaseArgs(start, mode.filterStates), "--format="+fields, "--parsable2", "--noheader")
+	if mode.delimiter {
+		args = append(args, "--delimiter="+slurmparse.Separator)
+	}
+	raw, err := collector.RunCommand(ctx, c.sacct, args...)
+	if mode.delimiter {
+		return raw, slurmparse.SplitExact, err
+	}
+	return raw, slurmparse.SplitPipeExact, err
 }
 
 func (c *Collector) sacctBaseArgs(start string, filterStates bool) []string {
@@ -286,11 +323,57 @@ func isTerminalState(state string) bool {
 	}
 }
 
+func isAbnormalStepState(state string, oom bool) bool {
+	if oom {
+		return true
+	}
+	switch normalizeAcctState(state) {
+	case "BOOT_FAIL", "CANCELLED", "DEADLINE", "FAILED", "LAUNCH_FAILED", "NODE_FAIL", "PREEMPTED", "RECONFIG_FAIL", "REVOKED", "SPECIAL_EXIT", "TIMEOUT":
+		return true
+	default:
+		return false
+	}
+}
+
+func numericStepID(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	idx := strings.LastIndex(raw, ".")
+	if idx < 1 || idx == len(raw)-1 {
+		return "", false
+	}
+	stepID := raw[idx+1:]
+	for _, ch := range stepID {
+		if ch < '0' || ch > '9' {
+			return "", false
+		}
+	}
+	return stepID, true
+}
+
+func accountingLabels(jobID string, row accountingRow, state, exitCode string) map[string]string {
+	return map[string]string{
+		"job_id":        jobID,
+		"array_job_id":  normalizeArrayJobID(jobID, row.arrayJobID, row.arrayTaskID),
+		"array_task_id": normalizeArrayTaskID(row.arrayTaskID),
+		"job_name":      limitLabel(row.jobName, 120),
+		"user":          limitLabel(row.user, 80),
+		"state":         strings.ToLower(state),
+		"exit_code":     exitCode,
+		"nodes":         limitLabel(row.nodes, 200),
+		"partition":     limitLabel(row.partition, 80),
+		"req_mem":       limitLabel(row.reqMem, 40),
+	}
+}
+
 func (c *Collector) terminalMetricsLocked() []metrics.Metric {
 	var out []metrics.Metric
 	totalOOM := 0
 	for _, entry := range c.terminalCache {
 		labels := copyLabels(entry.Labels)
+		if entry.StepID != "" {
+			out = append(out, metrics.Metric{Name: "slurm_acct_job_step_info", Labels: labels, Value: 1})
+			continue
+		}
 		out = append(out, metrics.Metric{Name: "slurm_acct_job_info", Labels: labels, Value: 1})
 		appendValueMetric(&out, "slurm_acct_job_submit_timestamp_seconds", labels, entry.Submit)
 		appendValueMetric(&out, "slurm_acct_job_start_timestamp_seconds", labels, entry.Start)
@@ -369,9 +452,13 @@ func cleanJobID(raw string) string {
 }
 
 func sinceStart(raw string) string {
+	return sinceStartAt(raw, time.Now())
+}
+
+func sinceStartAt(raw string, now time.Time) string {
 	d, err := time.ParseDuration(raw)
 	if err == nil {
-		return time.Now().Add(-d).Format("2006-01-02")
+		return now.Add(-d).Format("2006-01-02T15:04:05")
 	}
 	return raw
 }

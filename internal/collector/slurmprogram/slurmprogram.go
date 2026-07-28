@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"node-metrics-exporter/internal/collector/slurmparse"
 	"node-metrics-exporter/internal/config"
 	"node-metrics-exporter/internal/metrics"
 )
@@ -459,7 +460,7 @@ func jobIDBase(jobID string) string {
 var validJobIDRE = regexp.MustCompile(`^[0-9]+(?:_[0-9]+)?$`)
 
 func getSqueueJobs(ctx context.Context, node string) (map[string]*JobInfo, int, error) {
-	format := "%i|%u|%T|%j|%N"
+	format := slurmparse.Format("%i", "%u", "%T", "%j", "%N")
 	cmd := []string{squeueBin, "-h", "-w", node, "-t", strings.Join(activeStates, ","), "-o", format}
 	rc, out, errText := runCmd(ctx, cmd, cmdTimeout)
 	if rc != 0 {
@@ -473,13 +474,10 @@ func getSqueueJobs(ctx context.Context, node string) (map[string]*JobInfo, int, 
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 5)
-		if len(parts) != 5 {
+		parts, ok := slurmparse.SplitExact(line, 5)
+		if !ok {
 			bad++
 			continue
-		}
-		for i := range parts {
-			parts[i] = strings.TrimSpace(parts[i])
 		}
 		jid := cleanJobID(parts[0])
 		if !validJobIDRE.MatchString(jid) {

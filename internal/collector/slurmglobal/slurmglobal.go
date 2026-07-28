@@ -30,6 +30,8 @@ type Collector struct {
 	jobDetailCachePath      string
 	jobDetailPathLabels     []string
 	states                  []string
+	jobQueryMu              sync.Mutex
+	jobQueryFormat          *jobListFormat
 	jobNodeMu               sync.Mutex
 	jobNodeCache            map[string]jobNodeCacheEntry
 	jobDetailMu             sync.Mutex
@@ -196,23 +198,33 @@ func (c *Collector) collectJobs(ctx context.Context) ([]metrics.Metric, error) {
 }
 
 func (c *Collector) queryJobs(ctx context.Context) (string, jobListFormat, error) {
-	arrayExtendedFormat := slurmparse.Format("%i", "%F", "%K", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
-	args := []string{"-h", "-t", strings.Join(c.states, ","), "-o", arrayExtendedFormat}
-	raw, err := collector.RunCommand(ctx, c.squeue, args...)
-	if err == nil {
-		return raw, jobListArrayExtended, nil
+	c.jobQueryMu.Lock()
+	defer c.jobQueryMu.Unlock()
+	if c.jobQueryFormat != nil {
+		raw, err := c.queryJobsWithFormat(ctx, *c.jobQueryFormat)
+		return raw, *c.jobQueryFormat, err
 	}
-
-	extendedFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
-	args = []string{"-h", "-t", strings.Join(c.states, ","), "-o", extendedFormat}
-	raw, err = collector.RunCommand(ctx, c.squeue, args...)
-	if err == nil {
-		return raw, jobListExtended, nil
+	var lastErr error
+	for _, format := range []jobListFormat{jobListArrayExtended, jobListExtended, jobListFallback} {
+		raw, err := c.queryJobsWithFormat(ctx, format)
+		if err == nil {
+			c.jobQueryFormat = &format
+			return raw, format, nil
+		}
+		lastErr = err
 	}
+	return "", jobListFallback, lastErr
+}
 
-	fallbackFormat := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
-	raw, fallbackErr := collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", fallbackFormat)
-	return raw, jobListFallback, fallbackErr
+func (c *Collector) queryJobsWithFormat(ctx context.Context, format jobListFormat) (string, error) {
+	fields := slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R")
+	if format == jobListExtended {
+		fields = slurmparse.Format("%i", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
+	}
+	if format == jobListArrayExtended {
+		fields = slurmparse.Format("%i", "%F", "%K", "%j", "%u", "%T", "%P", "%D", "%C", "%m", "%b", "%M", "%l", "%S", "%R", "%V", "%L")
+	}
+	return collector.RunCommand(ctx, c.squeue, "-h", "-t", strings.Join(c.states, ","), "-o", fields)
 }
 
 func (c *Collector) parseJobs(raw string, format jobListFormat) []metrics.Metric {
@@ -1110,7 +1122,14 @@ func parseSlurmTimestamp(raw string, loc *time.Location) float64 {
 }
 
 func normalizeState(raw string) string {
-	return strings.ToLower(strings.TrimSpace(raw))
+	state := strings.ToUpper(strings.TrimSpace(raw))
+	if idx := strings.IndexAny(state, "+ "); idx >= 0 {
+		state = state[:idx]
+	}
+	if state == "" {
+		return "unknown"
+	}
+	return strings.ToLower(state)
 }
 
 func normalizeNodeState(raw string) string {
