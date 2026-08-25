@@ -1771,6 +1771,7 @@ cluster_ext_slurm_job_parse_bad_rows_total
 cluster_ext_slurm_jobs{state="running",partition="gpu"}
 cluster_ext_slurm_node_info{node="gnode01",state="allocated"}
 cluster_ext_slurm_node_state{node="gnode01",state="allocated"}
+cluster_ext_slurm_node_state_flag{node="gnode01",flag="drain"}
 cluster_ext_slurm_node_cpus_total{node="gnode01"}
 cluster_ext_slurm_node_cpus_allocated{node="gnode01"}
 cluster_ext_slurm_node_memory_total_megabytes{node="gnode01"}

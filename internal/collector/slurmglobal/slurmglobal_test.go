@@ -49,6 +49,37 @@ func TestNormalizeStateStripsSlurmFlags(t *testing.T) {
 	}
 }
 
+func TestNormalizeNodeStatePreservesDrainSemantics(t *testing.T) {
+	tests := map[string]string{
+		"MIXED+DRAIN":     "draining",
+		"ALLOCATED+DRAIN": "draining",
+		"ERROR+DRAIN":     "draining",
+		"IDLE+DRAIN":      "drained",
+		"DOWN+DRAIN":      "drained",
+		"ALLOCATED":       "allocated",
+		"DRAINED":         "drained",
+		"":                "unknown",
+	}
+	for raw, want := range tests {
+		if got := normalizeNodeState(raw); got != want {
+			t.Errorf("normalizeNodeState(%q)=%q, want %q", raw, got, want)
+		}
+	}
+}
+
+func TestNodeStateFlagsPreservesAllFlags(t *testing.T) {
+	got := nodeStateFlags("MIXED+DRAIN+NO_RESPONDING+DRAIN")
+	want := []string{"drain", "no_responding"}
+	if len(got) != len(want) {
+		t.Fatalf("nodeStateFlags()=%#v, want %#v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("nodeStateFlags()[%d]=%q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
 func TestParseJobsExtendedTimeMetrics(t *testing.T) {
 	line := slurmparse.Format(
 		"12345", "train", "alice", "RUNNING", "gpu", "1", "8", "32G", "gpu:1",

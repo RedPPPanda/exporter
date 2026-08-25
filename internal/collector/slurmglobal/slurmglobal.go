@@ -337,6 +337,9 @@ func (c *Collector) collectNodes(ctx context.Context) ([]metrics.Metric, error) 
 			metrics.Metric{Name: "slurm_node_info", Labels: merge(labels, map[string]string{"state": state}), Value: 1},
 			metrics.Metric{Name: "slurm_node_state", Labels: map[string]string{"node": name, "state": state}, Value: 1},
 		)
+		for _, flag := range nodeStateFlags(fields["State"]) {
+			out = append(out, metrics.Metric{Name: "slurm_node_state_flag", Labels: map[string]string{"node": name, "flag": flag}, Value: 1})
+		}
 		out = appendFloat(out, "slurm_node_cpus_total", fields["CPUTot"], labels)
 		out = appendFloat(out, "slurm_node_cpus_allocated", fields["CPUAlloc"], labels)
 		out = appendFloat(out, "slurm_node_memory_total_megabytes", fields["RealMemory"], labels)
@@ -1134,13 +1137,42 @@ func normalizeState(raw string) string {
 
 func normalizeNodeState(raw string) string {
 	raw = strings.ToLower(strings.TrimSpace(raw))
-	if idx := strings.Index(raw, "+"); idx >= 0 {
-		raw = raw[:idx]
-	}
-	if raw == "" {
+	parts := strings.Split(raw, "+")
+	base := parts[0]
+	if base == "" {
 		return "unknown"
 	}
-	return raw
+	for _, flag := range nodeStateFlags(raw) {
+		if flag != "drain" {
+			continue
+		}
+		// Slurm derives DRAINING only when DRAIN is combined with an
+		// allocated/error/mixed base state. All other DRAIN combinations are
+		// DRAINED (for example IDLE+DRAIN after the last job exits).
+		switch base {
+		case "allocated", "error", "mixed":
+			return "draining"
+		default:
+			return "drained"
+		}
+	}
+	return base
+}
+
+// nodeStateFlags preserves every state flag reported after the base state in
+// scontrol's State field (for example MIXED+DRAIN+NO_RESPONDING).
+func nodeStateFlags(raw string) []string {
+	parts := strings.Split(strings.ToLower(strings.TrimSpace(raw)), "+")
+	seen := map[string]bool{}
+	flags := make([]string, 0, len(parts)-1)
+	for _, part := range parts[1:] {
+		if part == "" || seen[part] {
+			continue
+		}
+		seen[part] = true
+		flags = append(flags, part)
+	}
+	return flags
 }
 
 func merge(a, b map[string]string) map[string]string {
