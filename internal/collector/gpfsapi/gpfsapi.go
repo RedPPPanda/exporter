@@ -50,6 +50,11 @@ const (
 	modePhysical
 )
 
+const (
+	quotaScopeFilesystem = "filesystem"
+	quotaScopeFileset    = "fileset"
+)
+
 type instance struct {
 	name               string
 	baseURL            string
@@ -665,11 +670,13 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 			filesets = []string{""}
 		}
 		for _, fileset := range filesets {
+			quotaScope := quotaScopeFilesystem
 			path := "/filesystems/" + url.PathEscape(fs) + "/quotas"
 			if fileset != "" {
+				quotaScope = quotaScopeFileset
 				path = "/filesystems/" + url.PathEscape(fs) + "/filesets/" + url.PathEscape(fileset) + "/quotas"
 			}
-			labels := map[string]string{"cluster": inst.name, "filesystem": fs, "fileset": fileset}
+			labels := map[string]string{"cluster": inst.name, "filesystem": fs, "fileset": fileset, "quota_scope": quotaScope}
 			entries, pages, pagesLimited, err := c.collectQuotaPages(ctx, inst, username, password, path)
 			if err != nil {
 				out = append(out, metrics.Metric{Name: "gpfs_api_quota_scrape_up", Labels: labels, Value: 0})
@@ -696,7 +703,7 @@ func (c *Collector) collectQuota(ctx context.Context, inst instance, username, p
 				totalEntries++
 				qLabels := map[string]string{
 					"cluster": inst.name, "filesystem": q.FilesystemName, "fileset": q.FilesetName,
-					"quota_type": typ, "object": q.ObjectName, "object_name": c.resolveIdentity(ctx, typ, q.ObjectName),
+					"quota_scope": quotaScope, "quota_type": typ, "object": q.ObjectName, "object_name": c.resolveIdentity(ctx, typ, q.ObjectName),
 				}
 				if qLabels["filesystem"] == "" {
 					qLabels["filesystem"] = fs

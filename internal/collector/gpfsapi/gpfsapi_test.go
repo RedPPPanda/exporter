@@ -2,6 +2,8 @@ package gpfsapi
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
@@ -63,6 +65,96 @@ func TestAPIEndpointPagingPath(t *testing.T) {
 	want := "https://127.0.0.1:443/scalemgmt/v2/filesystems/gpfs/filesets/home/quotas?lastId=17926&fields=:all:"
 	if got != want {
 		t.Fatalf("endpoint=%q want %q", got, want)
+	}
+}
+
+func TestCollectQuotaScopes(t *testing.T) {
+	tests := []struct {
+		name        string
+		filesets    []string
+		wantPath    string
+		wantScope   string
+		wantFileset string
+		quotaType   string
+		object      string
+	}{
+		{
+			name:        "filesystem-level",
+			wantPath:    "/filesystems/gpfs/quotas",
+			wantScope:   "filesystem",
+			wantFileset: "",
+			quotaType:   "FILESET",
+			object:      "home",
+		},
+		{
+			name:        "fileset-level",
+			filesets:    []string{"home"},
+			wantPath:    "/filesystems/gpfs/filesets/home/quotas",
+			wantScope:   "fileset",
+			wantFileset: "home",
+			quotaType:   "USR",
+			object:      "1000",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var paths []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				paths = append(paths, r.URL.Path)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"quotas":[{"blockUsage":2,"filesUsage":3,"filesystemName":"gpfs","objectName":"` + tt.object + `","quotaType":"` + tt.quotaType + `"}]}`))
+			}))
+			defer server.Close()
+
+			c := NewQuota(config.GPFSAPIConfig{
+				Instances: []config.GPFSAPIInstanceConfig{{
+					Name:     "test",
+					BaseURL:  server.URL,
+					Username: "user",
+					Password: "pass",
+				}},
+				Quota: config.GPFSAPIQuotaConfig{
+					Filesystems:    []string{"gpfs"},
+					Filesets:       tt.filesets,
+					IncludeTypes:   []string{"USR", "FILESET"},
+					EmitZeroUsage:  true,
+					BlockUnitBytes: 1,
+				},
+			})
+			got, err := c.Collect(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(paths) != 1 || paths[0] != tt.wantPath {
+				t.Fatalf("requested paths=%v want [%s]", paths, tt.wantPath)
+			}
+
+			scopeLabels := map[string]string{
+				"cluster":     "test",
+				"filesystem":  "gpfs",
+				"fileset":     tt.wantFileset,
+				"quota_scope": tt.wantScope,
+			}
+			assertMetric(t, got, "gpfs_api_quota_scrape_up", scopeLabels, 1)
+			assertMetric(t, got, "gpfs_api_quota_pages", scopeLabels, 1)
+
+			labels := map[string]string{
+				"cluster":     "test",
+				"filesystem":  "gpfs",
+				"fileset":     tt.wantFileset,
+				"quota_scope": tt.wantScope,
+				"quota_type":  tt.quotaType,
+				"object":      tt.object,
+				"object_name": tt.object,
+			}
+			assertMetric(t, got, "gpfs_api_quota_block_usage_bytes", labels, 2)
+			assertMetric(t, got, "gpfs_api_quota_files_usage", labels, 3)
+			assertMetric(t, got, "gpfs_api_quota_entries", map[string]string{
+				"cluster": "test", "filesystem": "gpfs", "fileset": tt.wantFileset,
+				"quota_scope": tt.wantScope, "quota_type": tt.quotaType,
+			}, 1)
+		})
 	}
 }
 

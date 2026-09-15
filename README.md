@@ -2025,6 +2025,7 @@ gpfs_api:
 - `management`：低频采集 `/filesystems`、`/filesystems/{fs}`、`/filesystems/{fs}/pools/{pool}` 和 fileset 列表。`filesystems` 为空时自动发现。
 - `management.timeout`：`gpfs_api_management` 单次采集超时。
 - `quota`：低频采集 quota。默认关闭，建议确认指标基数后开启。`filesets` 指定 `home` 这类 fileset；为空时采文件系统级 quota。
+- quota 指标带有 `quota_scope` 标签：请求 `/filesystems/{fs}/quotas` 时为 `filesystem`，请求 `/filesystems/{fs}/filesets/{fileset}/quotas` 时为 `fileset`。`quota_type=FILESET` 仅表示 quota 对象类型，不表示 quota scope；filesystem-level 下 `fileset=""` 是合法值。
 - `quota.refresh_interval`：quota 缓存刷新周期，推荐 `24h`。
 - `quota.timeout`：`gpfs_api_quota` 单次采集超时，quota 用户多时建议 `2m` 或更高。
 - `quota.block_unit_bytes`：quota 返回的 block 字段单位换算到 bytes 的倍率。当前 GPFS API 中 `1073741824` 代表 1024G，所以默认按 KiB 处理，设为 `1024`。
@@ -2126,15 +2127,15 @@ cluster_ext_gpfs_api_pdisk_path_errors_total{cluster,recovery_group,pdisk}
 cluster_ext_gpfs_api_pdisk_io_timeouts_total{cluster,recovery_group,pdisk}
 cluster_ext_gpfs_api_pdisk_paths_active{cluster,recovery_group,pdisk}
 cluster_ext_gpfs_api_pdisk_paths_total{cluster,recovery_group,pdisk}
-cluster_ext_gpfs_api_quota_entries{cluster,filesystem,fileset,quota_type}
-cluster_ext_gpfs_api_quota_pages{cluster,filesystem,fileset}
-cluster_ext_gpfs_api_quota_pages_limited{cluster,filesystem,fileset}
-cluster_ext_gpfs_api_quota_block_usage_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
-cluster_ext_gpfs_api_quota_block_quota_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
-cluster_ext_gpfs_api_quota_block_limit_bytes{cluster,filesystem,fileset,quota_type,object,object_name}
-cluster_ext_gpfs_api_quota_files_usage{cluster,filesystem,fileset,quota_type,object,object_name}
-cluster_ext_gpfs_api_quota_files_quota{cluster,filesystem,fileset,quota_type,object,object_name}
-cluster_ext_gpfs_api_quota_files_limit{cluster,filesystem,fileset,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_entries{cluster,filesystem,fileset,quota_scope,quota_type}
+cluster_ext_gpfs_api_quota_pages{cluster,filesystem,fileset,quota_scope}
+cluster_ext_gpfs_api_quota_pages_limited{cluster,filesystem,fileset,quota_scope}
+cluster_ext_gpfs_api_quota_block_usage_bytes{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_block_quota_bytes{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_block_limit_bytes{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_usage{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_quota{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
+cluster_ext_gpfs_api_quota_files_limit{cluster,filesystem,fileset,quota_scope,quota_type,object,object_name}
 ```
 
 验证：
