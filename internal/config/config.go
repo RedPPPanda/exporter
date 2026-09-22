@@ -272,6 +272,10 @@ type SlurmProgramConfig struct {
 	ScontrolFallback   bool                    `yaml:"scontrol_fallback"`
 	ScontrolCacheTTL   Duration                `yaml:"scontrol_cache_ttl"`
 	ScontrolRetryTTL   Duration                `yaml:"scontrol_retry_ttl"`
+	FallbackUIDMin     int                     `yaml:"fallback_uid_min"`
+	FallbackUIDMax     int                     `yaml:"fallback_uid_max"`
+	ExcludeUsers       []string                `yaml:"exclude_users"`
+	ExcludeUIDs        []int                   `yaml:"exclude_uids"`
 	Cgroup             SlurmCgroupConfig       `yaml:"cgroup"`
 	Rules              SlurmProgramRulesConfig `yaml:"rules"`
 }

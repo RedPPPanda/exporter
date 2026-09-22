@@ -15,12 +15,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	osuser "os/user"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"node-metrics-exporter/internal/collector/slurmparse"
@@ -68,6 +70,7 @@ func splitNonEmptyCSV(s string) []string {
 
 var (
 	textfilePath = envString("TEXTFILE_PATH", "/var/lib/node_exporter/textfile_collector/slurm_real_program_local.prom")
+	procRoot     = "/proc"
 	squeueBin    = envString("SQUEUE_BIN", "squeue")
 	scontrolBin  = envString("SCONTROL_BIN", "scontrol")
 	cmdTimeout   = envInt("SLURM_REAL_PROGRAM_CMD_TIMEOUT", 8)
@@ -87,6 +90,13 @@ var (
 	genericExecutableFallback   = envBool("GENERIC_EXECUTABLE_FALLBACK", true)
 	genericProgramMaxLen        = envInt("SLURM_REAL_PROGRAM_GENERIC_MAX_LEN", 80)
 )
+
+// readPathHook and procOwnerUIDFunc are intentionally small test seams. The
+// production path uses the real procfs/cgroup filesystem; tests can construct
+// isolated fixtures without changing collector semantics.
+var readPathHook func(string)
+
+var procOwnerUIDFunc = procOwnerUID
 
 type stringSet map[string]struct{}
 
@@ -292,6 +302,24 @@ type ProcInfo struct {
 	RawJobIDs     []string
 }
 
+type discoveredJob struct {
+	pids     map[int]bool
+	pidOrder []int
+}
+
+type procUIDFilter struct {
+	min          int
+	max          int
+	excludeUIDs  map[int]struct{}
+	excludeUsers map[string]struct{}
+	systemUIDs   map[int]struct{}
+}
+
+func hasString(values map[string]struct{}, value string) bool {
+	_, ok := values[value]
+	return ok
+}
+
 type ProgramScore struct {
 	Program  string
 	Priority int
@@ -359,6 +387,10 @@ func runCmd(parent context.Context, cmd []string, timeoutSec int) (int, string, 
 	return 127, stdout.String(), err.Error()
 }
 
+// commandRunner is kept injectable so collector tests can assert which
+// scheduler commands are (or are not) used by a collection mode.
+var commandRunner = runCmd
+
 func shortHostname() string {
 	hn, err := os.Hostname()
 	if err != nil || hn == "" {
@@ -375,7 +407,7 @@ func sanitizeLabelValue(v string, maxLen int) string {
 	return s
 }
 
-func getClusterName(ctx context.Context) string {
+func getClusterName(ctx context.Context, schedulerEnabled bool) string {
 	for _, k := range []string{"CLUSTER", "SLURM_CLUSTER_NAME"} {
 		if v := os.Getenv(k); v != "" {
 			return sanitizeLabelValue(v, 120)
@@ -386,7 +418,10 @@ func getClusterName(ctx context.Context) string {
 	if m := re.FindStringSubmatch(hn); len(m) > 1 {
 		return strings.ToLower(m[1])
 	}
-	rc, out, _ := runCmd(ctx, []string{scontrolBin, "show", "config"}, 5)
+	if !schedulerEnabled {
+		return envString("CLUSTER_FALLBACK", "unknown")
+	}
+	rc, out, _ := commandRunner(ctx, []string{scontrolBin, "show", "config"}, 5)
 	if rc == 0 {
 		reConfig := regexp.MustCompile(`(?m)^\s*ClusterName\s*=\s*(\S+)`)
 		if m := reConfig.FindStringSubmatch(out); len(m) > 1 {
@@ -462,7 +497,7 @@ var validJobIDRE = regexp.MustCompile(`^[0-9]+(?:_[0-9]+)?$`)
 func getSqueueJobs(ctx context.Context, node string) (map[string]*JobInfo, int, error) {
 	format := slurmparse.Format("%i", "%u", "%T", "%j", "%N")
 	cmd := []string{squeueBin, "-h", "-w", node, "-t", strings.Join(activeStates, ","), "-o", format}
-	rc, out, errText := runCmd(ctx, cmd, cmdTimeout)
+	rc, out, errText := commandRunner(ctx, cmd, cmdTimeout)
 	if rc != 0 {
 		return nil, 0, fmt.Errorf("squeue failed rc=%d err=%s", rc, strings.TrimSpace(errText))
 	}
@@ -496,7 +531,130 @@ func getSqueueJobs(ctx context.Context, node string) (map[string]*JobInfo, int, 
 	return jobs, bad, scanner.Err()
 }
 
+func procPath(pid int, name string) string {
+	return filepath.Join(procRoot, strconv.Itoa(pid), name)
+}
+
+func procOwnerUID(pid int) (int, bool) {
+	info, err := os.Stat(filepath.Join(procRoot, strconv.Itoa(pid)))
+	if err != nil {
+		return -1, false
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return -1, false
+	}
+	return int(stat.Uid), true
+}
+
+var defaultSystemUsers = newSet(
+	"root", "daemon", "bin", "sys", "sync", "games", "man", "lp", "mail", "news", "uucp",
+	"proxy", "www-data", "backup", "list", "irc", "gnats", "nobody", "systemd-network",
+	"systemd-resolve", "messagebus", "syslog", "_apt", "tss", "uuidd", "tcpdump", "sshd",
+	"munge", "slurm", "slurmctld", "slurmdbd", "ntp", "chrony",
+)
+
+func loginDefsUIDRange(path string) (min, max int) {
+	min, max = 1000, int(^uint(0)>>1)
+	f, err := os.Open(path)
+	if err != nil {
+		return min, max
+	}
+	defer f.Close()
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := strings.TrimSpace(strings.SplitN(scanner.Text(), "#", 2)[0])
+		fields := strings.Fields(line)
+		if len(fields) != 2 {
+			continue
+		}
+		value, err := strconv.Atoi(fields[1])
+		if err != nil || value < 0 {
+			continue
+		}
+		switch fields[0] {
+		case "UID_MIN":
+			min = value
+		case "UID_MAX":
+			max = value
+		}
+	}
+	return min, max
+}
+
+func newProcUIDFilter(cfg config.SlurmProgramConfig) procUIDFilter {
+	min, max := loginDefsUIDRange("/etc/login.defs")
+	if cfg.FallbackUIDMin > 0 {
+		min = cfg.FallbackUIDMin
+	}
+	if cfg.FallbackUIDMax > 0 {
+		max = cfg.FallbackUIDMax
+	}
+	filter := procUIDFilter{
+		min:          min,
+		max:          max,
+		excludeUIDs:  make(map[int]struct{}, len(cfg.ExcludeUIDs)),
+		excludeUsers: make(stringSet),
+		systemUIDs:   make(map[int]struct{}),
+	}
+	for _, uid := range cfg.ExcludeUIDs {
+		if uid >= 0 {
+			filter.excludeUIDs[uid] = struct{}{}
+		}
+	}
+	for _, name := range cfg.ExcludeUsers {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if name != "" {
+			filter.excludeUsers[name] = struct{}{}
+		}
+	}
+
+	// Loading the local passwd map is only used to identify known system
+	// accounts and configured names. A UID in the ordinary-user range remains
+	// eligible even when NSS cannot resolve it locally.
+	passwdOnce.Do(loadPasswd)
+	for uid, name := range passwdByUID {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if defaultSystemUsers.has(name) || hasString(filter.excludeUsers, name) || uid < filter.min {
+			filter.systemUIDs[uid] = struct{}{}
+		}
+	}
+	for _, name := range cfg.ExcludeUsers {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			continue
+		}
+		if entry, err := osuser.Lookup(name); err == nil {
+			if uid, err := strconv.Atoi(entry.Uid); err == nil && uid >= 0 {
+				filter.excludeUIDs[uid] = struct{}{}
+			}
+		}
+	}
+	return filter
+}
+
+func (f procUIDFilter) allows(uid int) bool {
+	if uid < f.min || uid > f.max {
+		return false
+	}
+	if _, excluded := f.excludeUIDs[uid]; excluded {
+		return false
+	}
+	if _, system := f.systemUIDs[uid]; system {
+		return false
+	}
+	if name := strings.ToLower(uidToUser(uid)); name != "" {
+		if defaultSystemUsers.has(name) || hasString(f.excludeUsers, name) {
+			return false
+		}
+	}
+	return true
+}
+
 func readBytes(path string, maxBytes int) []byte {
+	if readPathHook != nil {
+		readPathHook(path)
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil
@@ -542,7 +700,7 @@ func parseEnvBlob(data []byte) map[string]string {
 }
 
 func readProcEnv(pid int) map[string]string {
-	return parseEnvBlob(readBytes(fmt.Sprintf("/proc/%d/environ", pid), 1024*1024))
+	return parseEnvBlob(readBytes(procPath(pid, "environ"), 1024*1024))
 }
 
 func envToJobIDCandidates(env map[string]string) []string {
@@ -563,7 +721,7 @@ func envToJobIDCandidates(env map[string]string) []string {
 }
 
 func readCmdline(pid int) []string {
-	data := readBytes(fmt.Sprintf("/proc/%d/cmdline", pid), 1024*1024)
+	data := readBytes(procPath(pid, "cmdline"), 1024*1024)
 	if len(data) == 0 {
 		return nil
 	}
@@ -579,7 +737,7 @@ func readCmdline(pid int) []string {
 
 func parseStatus(pid int) (uid, ppid int, comm string) {
 	uid, ppid = -1, 0
-	text := readText(fmt.Sprintf("/proc/%d/status", pid), 65536)
+	text := readText(procPath(pid, "status"), 65536)
 	for _, line := range strings.Split(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, "Name:"):
@@ -647,8 +805,8 @@ func readLink(path string) string {
 	return v
 }
 
-func readExePath(pid int) string { return readLink(fmt.Sprintf("/proc/%d/exe", pid)) }
-func readCwdPath(pid int) string { return readLink(fmt.Sprintf("/proc/%d/cwd", pid)) }
+func readExePath(pid int) string { return readLink(procPath(pid, "exe")) }
+func readCwdPath(pid int) string { return readLink(procPath(pid, "cwd")) }
 
 func uniquePreserveOrder(items []string) []string {
 	out := make([]string, 0, len(items))
@@ -746,53 +904,306 @@ func buildJobMatcher(jobs map[string]*JobInfo) (func(string) string, map[string]
 	return match, userJobs, localMap
 }
 
-func scanProcs(matchJobID func(string) string) (map[int]*ProcInfo, stringSet) {
-	procs := make(map[int]*ProcInfo)
-	extraJobIDs := make(stringSet)
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return procs, extraJobIDs
+func localJobIDMatcher(candidate string) string {
+	jobID := cleanJobID(candidate)
+	if validJobIDRE.MatchString(jobID) {
+		return jobID
 	}
-	for _, ent := range entries {
-		if !ent.IsDir() {
+	return ""
+}
+
+func compileCgroupJobIDPatterns(patterns []string) []*regexp.Regexp {
+	compiled := make([]*regexp.Regexp, 0, len(patterns))
+	for _, pattern := range patterns {
+		pattern = strings.TrimSpace(pattern)
+		if pattern == "" {
 			continue
 		}
-		pid, err := strconv.Atoi(ent.Name())
-		if err != nil {
-			continue
+		re, err := regexp.Compile(pattern)
+		if err == nil {
+			compiled = append(compiled, re)
 		}
-		uid, ppid, comm := parseStatus(pid)
-		argv := readCmdline(pid)
-		exePath := readExePath(pid)
-		exeBase := ""
-		if exePath != "" {
-			exeBase = filepath.Base(exePath)
-		}
-		env := readProcEnv(pid)
-		var ids []string
-		ids = append(ids, parseJobIDsFromText(readText(fmt.Sprintf("/proc/%d/cgroup", pid), 256*1024))...)
-		ids = append(ids, envToJobIDCandidates(env)...)
-		ids = append(ids, parseJobIDsFromText(strings.Join(argv, " "))...)
-		combined := append([]string{comm, exeBase}, argv...)
-		ids = append(ids, parseJobIDsFromText(strings.Join(combined, " "))...)
-		ids = uniquePreserveOrder(ids)
-		assigned := ""
-		var rawIDs []string
-		for _, x := range ids {
-			if x == "" {
-				continue
+	}
+	return compiled
+}
+
+func parseCgroupJobIDs(text string, patterns []*regexp.Regexp) []string {
+	ids := parseJobIDsFromText(text)
+	for _, re := range patterns {
+		for _, match := range re.FindAllStringSubmatch(text, -1) {
+			if len(match) > 1 {
+				ids = append(ids, match[1])
 			}
-			rawIDs = append(rawIDs, x)
+		}
+	}
+	return uniquePreserveOrder(ids)
+}
+
+var (
+	defaultCgroupRoots = []string{
+		"/sys/fs/cgroup/system.slice/slurmstepd.scope",
+		"/sys/fs/cgroup/slurm",
+		"/sys/fs/cgroup",
+	}
+	defaultCgroupJobDirPatterns = []string{
+		`job_([0-9]+)`,
+		`job([0-9]+)`,
+		`slurmstepd.*job_([0-9]+)`,
+	}
+	defaultCgroupProcFilePatterns = []string{
+		"step_*/user/task_*/cgroup.procs",
+		"step_*/cgroup.procs",
+		"cgroup.procs",
+		"tasks",
+	}
+)
+
+func pathDepth(root, path string) int {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." {
+		return 0
+	}
+	return len(strings.Split(rel, string(os.PathSeparator)))
+}
+
+func ensureDiscoveredJob(jobs map[string]*discoveredJob, jobID string) *discoveredJob {
+	if jobs[jobID] == nil {
+		jobs[jobID] = &discoveredJob{pids: make(map[int]bool)}
+	}
+	return jobs[jobID]
+}
+
+func addDiscoveredPID(job *discoveredJob, pid int) {
+	if job == nil || pid <= 0 || job.pids[pid] {
+		return
+	}
+	job.pids[pid] = true
+	job.pidOrder = append(job.pidOrder, pid)
+}
+
+func readPIDFile(path string) []int {
+	data := readBytes(path, 4*1024*1024)
+	if len(data) == 0 {
+		return nil
+	}
+	var out []int
+	for _, field := range strings.Fields(string(data)) {
+		pid, err := strconv.Atoi(field)
+		if err == nil && pid > 0 {
+			out = append(out, pid)
+		}
+	}
+	return out
+}
+
+func readPIDsFromPatterns(root string, patterns []string) []int {
+	seen := make(map[int]bool)
+	var out []int
+	for _, pattern := range patterns {
+		matches, _ := filepath.Glob(filepath.Join(root, pattern))
+		for _, path := range matches {
+			for _, pid := range readPIDFile(path) {
+				if !seen[pid] {
+					seen[pid] = true
+					out = append(out, pid)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func cgroupJobIDFromPath(path string, patterns []*regexp.Regexp) string {
+	for _, re := range patterns {
+		matches := re.FindStringSubmatch(path)
+		if len(matches) > 1 {
+			jobID := cleanJobID(matches[1])
+			if validJobIDRE.MatchString(jobID) {
+				return jobID
+			}
+		}
+	}
+	return ""
+}
+
+func discoverCgroupJobs(ctx context.Context, roots []string, maxDepth int, jobPatterns []*regexp.Regexp, procPatterns []string) map[string]*discoveredJob {
+	jobs := make(map[string]*discoveredJob)
+	for _, root := range roots {
+		root = strings.TrimSpace(root)
+		if root == "" {
+			continue
+		}
+		_ = filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
+			if err != nil || entry == nil || !entry.IsDir() {
+				return nil
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			default:
+			}
+			if maxDepth > 0 && pathDepth(root, path) > maxDepth {
+				return filepath.SkipDir
+			}
+			jobID := cgroupJobIDFromPath(path, jobPatterns)
+			if jobID == "" {
+				return nil
+			}
+			pids := readPIDsFromPatterns(path, procPatterns)
+			if len(pids) == 0 {
+				return nil
+			}
+			job := ensureDiscoveredJob(jobs, jobID)
+			for _, pid := range pids {
+				addDiscoveredPID(job, pid)
+			}
+			return nil
+		})
+		if ctx.Err() != nil {
+			return jobs
+		}
+	}
+	return jobs
+}
+
+func buildLocalJobs(procs map[int]*ProcInfo) map[string]*JobInfo {
+	jobs := make(map[string]*JobInfo)
+	pids := make([]int, 0, len(procs))
+	for pid := range procs {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		proc := procs[pid]
+		if proc == nil {
+			continue
+		}
+		jobID := cleanJobID(proc.AssignedJobID)
+		if !validJobIDRE.MatchString(jobID) {
+			continue
+		}
+		info := jobs[jobID]
+		if info == nil {
+			info = &JobInfo{
+				JobID:       jobID,
+				User:        "unknown",
+				State:       "RUNNING",
+				JobName:     "unknown",
+				RealJobName: "",
+			}
+			jobs[jobID] = info
+		}
+		if info.User == "unknown" && proc.User != "" {
+			info.User = sanitizeLabelValue(proc.User, 80)
+		}
+	}
+	return jobs
+}
+
+func readProcMetadata(pid int, assigned string, matchJobID func(string) string, cgroupEnabled bool, cgroupJobIDPatterns []*regexp.Regexp) (*ProcInfo, []string, stringSet) {
+	uid, ppid, comm := parseStatus(pid)
+	if uid < 0 {
+		if owner, ok := procOwnerUIDFunc(pid); ok {
+			uid = owner
+		}
+	}
+	argv := readCmdline(pid)
+	exePath := readExePath(pid)
+	exeBase := ""
+	if exePath != "" {
+		exeBase = filepath.Base(exePath)
+	}
+	env := readProcEnv(pid)
+	var ids []string
+	if cgroupEnabled {
+		ids = append(ids, parseCgroupJobIDs(readText(procPath(pid, "cgroup"), 256*1024), cgroupJobIDPatterns)...)
+	}
+	ids = append(ids, envToJobIDCandidates(env)...)
+	ids = append(ids, parseJobIDsFromText(strings.Join(argv, " "))...)
+	combined := append([]string{comm, exeBase}, argv...)
+	ids = append(ids, parseJobIDsFromText(strings.Join(combined, " "))...)
+	ids = uniquePreserveOrder(ids)
+
+	extraJobIDs := make(stringSet)
+	rawIDs := append([]string(nil), ids...)
+	if assigned == "" {
+		for _, x := range ids {
 			if m := matchJobID(x); m != "" {
 				assigned = m
 				break
 			}
 			extraJobIDs[cleanJobID(x)] = struct{}{}
 		}
-		procs[pid] = &ProcInfo{
-			PID: pid, PPID: ppid, UID: uid, User: uidToUser(uid), Comm: comm, Argv: argv,
-			ExePath: exePath, ExeBase: exeBase, CwdPath: readCwdPath(pid), Env: env,
-			AssignedJobID: assigned, RawJobIDs: rawIDs,
+	}
+	return &ProcInfo{
+		PID: pid, PPID: ppid, UID: uid, User: uidToUser(uid), Comm: comm, Argv: argv,
+		ExePath: exePath, ExeBase: exeBase, CwdPath: readCwdPath(pid), Env: env,
+		AssignedJobID: assigned, RawJobIDs: rawIDs,
+	}, rawIDs, extraJobIDs
+}
+
+func (c *Collector) scanProcs(ctx context.Context, matchJobID func(string) string) (map[int]*ProcInfo, stringSet) {
+	procs := make(map[int]*ProcInfo)
+	extraJobIDs := make(stringSet)
+
+	var selected map[int]string
+	if c.cgroupEnabled {
+		jobs := discoverCgroupJobs(ctx, c.cgroupRoots, c.cgroupMaxWalkDepth, c.cgroupJobIDPatterns, c.cgroupProcFilePatterns)
+		if len(jobs) > 0 {
+			selected = make(map[int]string)
+			for jobID, job := range jobs {
+				assigned := matchJobID(jobID)
+				for _, pid := range job.pidOrder {
+					if _, exists := selected[pid]; !exists {
+						selected[pid] = assigned
+					}
+				}
+			}
+		}
+	}
+
+	if selected == nil {
+		// The expensive /proc fallback is entered only when cgroup discovery
+		// found no Job/PID at all. First stat the proc directory to obtain its
+		// owner UID; only ordinary-user candidates get full metadata reads.
+		entries, err := os.ReadDir(procRoot)
+		if err != nil {
+			return procs, extraJobIDs
+		}
+		uidFilter := c.procUIDFilter
+		selected = make(map[int]string)
+		for _, entry := range entries {
+			if err := ctx.Err(); err != nil {
+				return procs, extraJobIDs
+			}
+			if !entry.IsDir() {
+				continue
+			}
+			pid, err := strconv.Atoi(entry.Name())
+			if err != nil {
+				continue
+			}
+			uid, ok := procOwnerUIDFunc(pid)
+			if !ok || !uidFilter.allows(uid) {
+				continue
+			}
+			selected[pid] = ""
+		}
+	}
+
+	pids := make([]int, 0, len(selected))
+	for pid := range selected {
+		pids = append(pids, pid)
+	}
+	sort.Ints(pids)
+	for _, pid := range pids {
+		if err := ctx.Err(); err != nil {
+			return procs, extraJobIDs
+		}
+		proc, _, extras := readProcMetadata(pid, selected[pid], matchJobID, c.cgroupEnabled, c.cgroupJobIDPatterns)
+		procs[pid] = proc
+		for jobID := range extras {
+			extraJobIDs[jobID] = struct{}{}
 		}
 	}
 	return procs, extraJobIDs
@@ -1345,17 +1756,17 @@ func sortedJobIDs(jobs map[string]*JobInfo) []string {
 	return ids
 }
 
-func getScontrolJobDetails(ctx context.Context, jobs map[string]*JobInfo) map[string]map[string]string {
+func getScontrolJobDetails(ctx context.Context, jobs map[string]*JobInfo, schedulerEnabled bool) map[string]map[string]string {
 	details := make(map[string]map[string]string)
-	if !scontrolJobFallback {
+	if !schedulerEnabled || !scontrolJobFallback {
 		return details
 	}
 	for _, jid := range sortedJobIDs(jobs) {
-		rc, out, _ := runCmd(ctx, []string{scontrolBin, "-o", "show", "job", jid}, cmdTimeout)
+		rc, out, _ := commandRunner(ctx, []string{scontrolBin, "-o", "show", "job", jid}, cmdTimeout)
 		if rc != 0 || strings.TrimSpace(out) == "" {
 			base := jobIDBase(jid)
 			if base != jid {
-				rc, out, _ = runCmd(ctx, []string{scontrolBin, "-o", "show", "job", base}, cmdTimeout)
+				rc, out, _ = commandRunner(ctx, []string{scontrolBin, "-o", "show", "job", base}, cmdTimeout)
 			}
 		}
 		if rc == 0 && strings.TrimSpace(out) != "" {
@@ -2154,9 +2565,15 @@ func renderFailure(cluster, node string, err error) string {
 }
 
 type Collector struct {
-	nodeName         string
-	schedulerEnabled bool
-	mu               sync.Mutex
+	nodeName               string
+	schedulerEnabled       bool
+	cgroupEnabled          bool
+	cgroupRoots            []string
+	cgroupMaxWalkDepth     int
+	cgroupProcFilePatterns []string
+	cgroupJobIDPatterns    []*regexp.Regexp
+	procUIDFilter          procUIDFilter
+	mu                     sync.Mutex
 }
 
 func New(cfg config.SlurmProgramConfig) *Collector {
@@ -2168,6 +2585,18 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 	}
 	if len(cfg.States) > 0 {
 		activeStates = append([]string(nil), cfg.States...)
+	}
+	if len(cfg.Cgroup.Roots) == 0 {
+		cfg.Cgroup.Roots = append([]string(nil), defaultCgroupRoots...)
+	}
+	if cfg.Cgroup.MaxWalkDepth <= 0 {
+		cfg.Cgroup.MaxWalkDepth = 10
+	}
+	if len(cfg.Cgroup.JobDirPatterns) == 0 {
+		cfg.Cgroup.JobDirPatterns = append([]string(nil), defaultCgroupJobDirPatterns...)
+	}
+	if len(cfg.Cgroup.ProcFilePatterns) == 0 {
+		cfg.Cgroup.ProcFilePatterns = append([]string(nil), defaultCgroupProcFilePatterns...)
 	}
 	exportPerJob = cfg.IncludeJobInfo
 	exportProgramUser = cfg.IncludeUserLabel
@@ -2202,8 +2631,14 @@ func New(cfg config.SlurmProgramConfig) *Collector {
 	}
 
 	return &Collector{
-		nodeName:         cfg.NodeName,
-		schedulerEnabled: cfg.SchedulerEnabled,
+		nodeName:               cfg.NodeName,
+		schedulerEnabled:       cfg.SchedulerEnabled,
+		cgroupEnabled:          cfg.Cgroup.Enabled,
+		cgroupRoots:            append([]string(nil), cfg.Cgroup.Roots...),
+		cgroupMaxWalkDepth:     cfg.Cgroup.MaxWalkDepth,
+		cgroupProcFilePatterns: append([]string(nil), cfg.Cgroup.ProcFilePatterns...),
+		cgroupJobIDPatterns:    compileCgroupJobIDPatterns(cfg.Cgroup.JobDirPatterns),
+		procUIDFilter:          newProcUIDFilter(cfg),
 	}
 }
 
@@ -2212,10 +2647,6 @@ func (c *Collector) Name() string { return "slurm_program" }
 func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	if !c.schedulerEnabled {
-		return nil, fmt.Errorf("slurm_program requires scheduler_enabled: true for accurate squeue job matching")
-	}
 
 	node := strings.TrimSpace(c.nodeName)
 	if node == "" {
@@ -2228,20 +2659,33 @@ func (c *Collector) Collect(ctx context.Context) ([]metrics.Metric, error) {
 		node = shortHostname()
 	}
 	node = sanitizeLabelValue(node, 120)
-	cluster := getClusterName(ctx)
+	cluster := getClusterName(ctx, c.schedulerEnabled)
 
-	jobs, badLines, err := getSqueueJobs(ctx, node)
-	if err != nil {
-		return nil, err
+	jobs := make(map[string]*JobInfo)
+	badLines := 0
+	localJobIDMap := make(map[string]string)
+	var matchJobID func(string) string
+	if c.schedulerEnabled {
+		var err error
+		jobs, badLines, err = getSqueueJobs(ctx, node)
+		if err != nil {
+			return nil, err
+		}
+		matchJobID, _, localJobIDMap = buildJobMatcher(jobs)
+	} else {
+		matchJobID = localJobIDMatcher
 	}
 
-	matchJobID, userJobs, localJobIDMap := buildJobMatcher(jobs)
+	procs, extraJobIDs := c.scanProcs(ctx, matchJobID)
+	if !c.schedulerEnabled {
+		jobs = buildLocalJobs(procs)
+	}
 	cache := readProgramCacheForJobs(cluster, jobs)
-	procs, extraJobIDs := scanProcs(matchJobID)
+	_, _, userJobs := makeExactBaseMaps(jobs)
 	attachFallbackProcesses(procs, jobs, userJobs)
 
 	detailJobs := jobsNeedingDetails(jobs, procs, cache)
-	details := getScontrolJobDetails(ctx, detailJobs)
+	details := getScontrolJobDetails(ctx, detailJobs, c.schedulerEnabled)
 	applyScontrolJobNames(jobs, details)
 
 	results, localMatched, fallbackSqueue, otherFallback := classifyJobs(jobs, procs, details, cache)

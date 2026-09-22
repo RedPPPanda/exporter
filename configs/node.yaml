@@ -312,10 +312,14 @@ collectors:
         states:
             - RUNNING
             - COMPLETING
-        scheduler_enabled: true
+        scheduler_enabled: false
         scontrol_fallback: true
         scontrol_cache_ttl: 24h0m0s
         scontrol_retry_ttl: 1m0s
+        fallback_uid_min: 0
+        fallback_uid_max: 0
+        exclude_users: []
+        exclude_uids: []
         cgroup:
             enabled: true
             roots:

@@ -1580,6 +1580,10 @@ slurm_program:
   scontrol_fallback: true
   scontrol_cache_ttl: 24h
   scontrol_retry_ttl: 1m
+  fallback_uid_min: 0
+  fallback_uid_max: 0
+  exclude_users: []
+  exclude_uids: []
   states:
     - RUNNING
     - COMPLETING
@@ -1623,6 +1627,10 @@ squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 
 其中 `<US>` 是 ASCII Unit Separator 控制字符。代码侧不用可见的 `|` 作为字段分隔，避免用户 job name 等字段里包含 `|` 时把行解析错位；作业名会作为 `job_name` 标签保留。
 
+`scheduler_enabled: false` 时，collector 仍会从本机 Slurm cgroup、进程环境和 `/proc` 信息识别 Job ID，并继续输出本地能够确定的程序、进程数和 Job 指标；不会执行 `squeue`、`scontrol`，也不会因为缺少调度端的用户名、JobName、NodeList 等增强字段而失败。此模式下用户优先使用本机进程 UID 解析结果，缺失的 JobName 等字段使用 `unknown`，Job 状态表示本机仍观察到进程，不代表调度端状态。
+
+只有在 cgroup 没有发现 Job/PID 时才会进入 `/proc` fallback。fallback 首先通过 `/proc/<pid>` 目录 owner UID 过滤进程，再读取候选 PID 的 status、environ、cmdline 等信息；不会对 root、Slurm/munge/nobody 等系统账号读取完整进程环境。`fallback_uid_min` 和 `fallback_uid_max` 为 0 时读取 `/etc/login.defs` 的 `UID_MIN`/`UID_MAX`，`exclude_users` 和 `exclude_uids` 可用于补充现场账号排除规则。普通用户判断基于 UID 范围，不要求该用户存在于本机 `/etc/passwd`，以兼容 LDAP/NSS。
+
 这样即使启用调度端查询，也不会在每个计算节点上拉取全局 running job 列表。全局队列和全局作业统计应放在服务端 `cluster-metrics-exporter` 的 `slurm_global` / `slurm_acct`。
 
 识别逻辑：
@@ -1634,7 +1642,7 @@ squeue -h -w <node> -t RUNNING,COMPLETING -o "%i<US>%u<US>%T"
 - 跳过 `ignore_bases` 中的包装进程，并检查 `cmdline` 里的所有参数，识别 `mpirun vasp_std`、`python xxx.py` 这类多层启动。
 - 无论程序分类结果如何，第二个 PID 的完整原始 cmdline 都会通过 `slurm_program_job_command_info` 的 `second_cmdline` label 输出。
 - 先按 `rules.exact` 精确映射，再按 `rules.regex` 正则映射；同一个 job 会选择得分最高的真实程序，而不是随机取第一个 PID。
-- 如果仍识别为 `other`，且 `scheduler_enabled` 与 `scontrol_fallback` 都开启，会对该 job 执行一次 `scontrol show job -d <job_id>`，从 `Command/WorkDir/JobName/StdOut/StdErr` 辅助识别并缓存。
+- 如果仍识别为 `other`，且 `scheduler_enabled` 与 `scontrol_fallback` 都开启，会对该 job 执行一次 `scontrol -o show job <job_id>`，从 `Command/WorkDir/JobName/StdOut/StdErr` 辅助识别并缓存；scheduler disabled 时该 fallback 始终关闭。
 - 解释器类作业默认归为 `python/r/java/matlab`，不把脚本名放入 `program` 标签。
 
 采集内容：

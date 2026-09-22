@@ -933,11 +933,15 @@ func (ui *UI) editSlurmProgram() {
 		fmt.Println("10. scontrol_fallback:", c.ScontrolFallback)
 		fmt.Println("11. scontrol_cache_ttl:", c.ScontrolCacheTTL.Duration)
 		fmt.Println("12. scontrol_retry_ttl:", c.ScontrolRetryTTL.Duration)
-		fmt.Println("13. states")
-		fmt.Println("14. cgroup")
-		fmt.Println("15. rules.ignore_bases")
-		fmt.Println("16. rules.exact")
-		fmt.Println("17. rules.regex")
+		fmt.Println("13. fallback_uid_min:", c.FallbackUIDMin)
+		fmt.Println("14. fallback_uid_max:", c.FallbackUIDMax)
+		fmt.Println("15. exclude_users:", strings.Join(c.ExcludeUsers, ", "))
+		fmt.Println("16. exclude_uids:", formatIntList(c.ExcludeUIDs))
+		fmt.Println("17. states")
+		fmt.Println("18. cgroup")
+		fmt.Println("19. rules.ignore_bases")
+		fmt.Println("20. rules.exact")
+		fmt.Println("21. rules.regex")
 		fmt.Println("b. 返回")
 		switch ui.prompt("选择") {
 		case "1":
@@ -976,14 +980,24 @@ func (ui *UI) editSlurmProgram() {
 			c.ScontrolRetryTTL.Duration = ui.promptDuration("scontrol_retry_ttl", c.ScontrolRetryTTL.Duration)
 			ui.dirty = true
 		case "13":
-			ui.editStringList("states", &c.States)
+			c.FallbackUIDMin = int(ui.promptInt64("fallback_uid_min", int64(c.FallbackUIDMin)))
+			ui.dirty = true
 		case "14":
-			ui.editSlurmProgramCgroup()
+			c.FallbackUIDMax = int(ui.promptInt64("fallback_uid_max", int64(c.FallbackUIDMax)))
+			ui.dirty = true
 		case "15":
-			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+			ui.editStringList("exclude_users", &c.ExcludeUsers)
 		case "16":
-			ui.editStringMap("rules.exact", &c.Rules.Exact)
+			ui.editIntList("exclude_uids", &c.ExcludeUIDs)
 		case "17":
+			ui.editStringList("states", &c.States)
+		case "18":
+			ui.editSlurmProgramCgroup()
+		case "19":
+			ui.editStringList("ignore_bases", &c.Rules.IgnoreBases)
+		case "20":
+			ui.editStringMap("rules.exact", &c.Rules.Exact)
+		case "21":
 			ui.editSlurmProgramRegexRules()
 		case "b":
 			return
@@ -1684,6 +1698,24 @@ func (ui *UI) editStringList(name string, values *[]string) {
 	}
 }
 
+func (ui *UI) editIntList(name string, values *[]int) {
+	for {
+		ui.clear()
+		fmt.Println(name + " (逗号分隔整数)")
+		fmt.Println("当前值:", formatIntList(*values))
+		fmt.Println("直接回车保持当前值，输入 !clear 清空")
+		raw := ui.promptDefault(name, formatIntList(*values))
+		parsed, err := parseCSVInts(raw)
+		if err != nil {
+			ui.message("无效整数列表: " + err.Error())
+			continue
+		}
+		*values = parsed
+		ui.dirty = true
+		return
+	}
+}
+
 func (ui *UI) editStringMap(name string, values *map[string]string) {
 	if *values == nil {
 		*values = map[string]string{}
@@ -2088,4 +2120,32 @@ func parseCSV(raw string) []string {
 		}
 	}
 	return out
+}
+
+func parseCSVInts(raw string) ([]int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return []int{}, nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]int, 0, len(parts))
+	for _, part := range parts {
+		value := strings.TrimSpace(part)
+		if value == "" {
+			return nil, fmt.Errorf("空值")
+		}
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 0 {
+			return nil, fmt.Errorf("%q 不是非负整数", value)
+		}
+		out = append(out, parsed)
+	}
+	return out, nil
+}
+
+func formatIntList(values []int) string {
+	parts := make([]string, len(values))
+	for i, value := range values {
+		parts[i] = strconv.Itoa(value)
+	}
+	return strings.Join(parts, ", ")
 }
